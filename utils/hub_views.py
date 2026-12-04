@@ -503,9 +503,20 @@ def render_kademeler_hub_view(fee_store, categories, transactions, invalidate_cb
                         if a.get("status") == "Ödendi":
                             col_tot += amt
                 rem = max(0.0, exp_tot - col_tot)
+                km = k.get("meta") or {}
+                budget_line = ""
+                if km.get("bus_budget") or km.get("hotel_match_income"):
+                    o_inc = sum(
+                        float(a.get("amount") or 0.0)
+                        for f in linked if ("otel" in (f["name"] or "").lower() or "konaklama" in (f["name"] or "").lower())
+                        for a in fee_store.assignments(f["id"])
+                    )
+                    tot_b_exp = (o_inc if km.get("hotel_match_income") else float(km.get("hotel_budget") or 0.0)) + float(km.get("bus_budget") or 0.0)
+                    est_n = exp_tot - tot_b_exp
+                    budget_line = f"<div style='font-size:0.72rem; color:#EF4444; font-weight:700; margin-top:3px;'>Tahmini net: {est_n:+,.0f} TL</div>"
                 st.markdown(
                     f"""
-                    <div class="metric-card" style="text-align:left; padding:14px 16px; min-height:126px;">
+                    <div class="metric-card" style="text-align:left; padding:14px 16px; min-height:132px;">
                         <div style="font-size:0.72rem; color:#10B981; font-weight:700; text-transform:uppercase;">● AKTİF KADEME</div>
                         <div style="font-size:1.0rem; font-weight:800; margin:4px 0 6px 0;">{_html.escape(k['name'])}</div>
                         <div style="font-size:0.75rem; color:#94A3B8;">👥 {len(k['member_ids'])} sporcu · 🧾 {len(linked)} kalem</div>
@@ -514,6 +525,7 @@ def render_kademeler_hub_view(fee_store, categories, transactions, invalidate_cb
                             <span style="color:#64748B;"> / </span>
                             <span style="color:#F59E0B; font-weight:700;">{rem:,.0f} TL kalan</span>
                         </div>
+                        {budget_line}
                     </div>
                     """,
                     unsafe_allow_html=True,

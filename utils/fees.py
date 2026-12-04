@@ -426,7 +426,11 @@ class FeeStore:
         return kid
 
     def update_kademe_name(self, kademe_id: int, new_name: str):
+        existing = next((k for k in self.kademeler() if k["id"] == kademe_id), None)
+        meta = (existing or {}).get("meta") or {}
         raw_name = f"{KADEME_PREFIX}{new_name.strip()}"
+        if meta:
+            raw_name = f"{raw_name}{META_SEP}{json.dumps(meta, ensure_ascii=False)}"
         self._update("fee_items", {"name": raw_name}, kademe_id)
 
     def set_kademe_members(self, kademe_id: int, new_member_ids: list[int], sync_linked_fees: bool = True):
@@ -817,6 +821,55 @@ def render_kademeler_section(store: FeeStore, categories: list[dict], invalidate
     mc2.metric("Bağlı Ücret Kalemi", f"{len(linked_fees)} kalem")
     mc3.metric("Sporculardan Toplanan", _fmt_tl(total_collected), delta=f"Beklenen: {_fmt_tl(total_expected)}")
     mc4.metric("Kalan Alacak", _fmt_tl(total_expected - total_collected))
+
+    # Planlanan Kademe Bütçesi & Tahmini Net (varsa)
+    k_meta = kademe.get("meta") or {}
+    if k_meta.get("bus_budget") or k_meta.get("hotel_match_income"):
+        otel_exp_inc = 0.0
+        bus_exp_inc = 0.0
+        for f in linked_fees:
+            fn_low = (f["name"] or "").lower()
+            f_sum = sum(float(a.get("amount") or 0.0) for a in store.assignments(f["id"]))
+            if "otel" in fn_low or "konaklama" in fn_low:
+                otel_exp_inc += f_sum
+            elif "ulaşım" in fn_low or "ulasim" in fn_low or "otobüs" in fn_low:
+                bus_exp_inc += f_sum
+        hotel_budget = otel_exp_inc if k_meta.get("hotel_match_income") else float(k_meta.get("hotel_budget") or 0.0)
+        hotel_paid = float(k_meta.get("hotel_paid") or 0.0)
+        hotel_rem = max(0.0, hotel_budget - hotel_paid)
+        bus_budget = float(k_meta.get("bus_budget") or 0.0)
+        bus_paid = float(k_meta.get("bus_paid") or 0.0)
+        total_budget_exp = hotel_budget + bus_budget
+        est_net = total_expected - total_budget_exp
+        bus_net = bus_exp_inc - bus_budget
+        drv_note = k_meta.get("driver_hotel_note") or ""
+        net_col = "#10B981" if est_net >= 0 else "#EF4444"
+        st.markdown(
+            f"""
+            <div style="background:rgba(59,130,246,0.08); border:1px solid rgba(59,130,246,0.25); border-radius:14px; padding:14px 18px; margin:8px 0 12px 0;">
+                <div style="font-weight:800; font-size:0.92rem; margin-bottom:8px;">📊 Beklenen Kademe Bütçesi & Net Tahmin</div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; font-size:0.82rem;">
+                    <div>
+                        <div style="color:#94A3B8; font-size:0.72rem; text-transform:uppercase; font-weight:700;">Beklenen Gelir</div>
+                        <div style="font-weight:800; font-size:1.05rem; color:#10B981;">+{_fmt_tl(total_expected)}</div>
+                        <div style="color:#94A3B8; font-size:0.74rem;">Otel: {_fmt_tl(otel_exp_inc)} · Ulaşım: {_fmt_tl(bus_exp_inc)}</div>
+                    </div>
+                    <div>
+                        <div style="color:#94A3B8; font-size:0.72rem; text-transform:uppercase; font-weight:700;">Beklenen Gider</div>
+                        <div style="font-weight:800; font-size:1.05rem; color:#EF4444;">-{_fmt_tl(total_budget_exp)}</div>
+                        <div style="color:#94A3B8; font-size:0.74rem;">Otel: {_fmt_tl(hotel_budget)} ({_fmt_tl(hotel_paid)} ödendi, {_fmt_tl(hotel_rem)} kalan) · Otobüs: {_fmt_tl(bus_budget)}</div>
+                    </div>
+                    <div>
+                        <div style="color:#94A3B8; font-size:0.72rem; text-transform:uppercase; font-weight:700;">Tahmini Net Durum</div>
+                        <div style="font-weight:800; font-size:1.05rem; color:{net_col};">{est_net:+,.2f} TL</div>
+                        <div style="color:#94A3B8; font-size:0.74rem;">Otel kârsız (0 TL) · Otobüs net: {bus_net:+,.0f} TL</div>
+                    </div>
+                </div>
+                {f"<div style='font-size:0.74rem; color:#F59E0B; margin-top:8px;'>💡 Not: {drv_note}</div>" if drv_note else ""}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     # Hızlı işlemler: Kafileyi Düzenle, Kalem Bağla, WhatsApp Borç Listesi & Düzenle/Sil
     act_c1, act_c2, act_c3, act_c4 = st.columns(4)
