@@ -1110,9 +1110,15 @@ def inject_custom_css():
         font-size: 1.15rem !important;
     }
     
-    /* Hide top header bar to maximize clean feeling */
+    /* Hide top header bar and sidebar completely for clean card-based layout */
     header[data-testid="stHeader"] {
         background: transparent;
+    }
+    section[data-testid="stSidebar"],
+    [data-testid="stSidebar"],
+    [data-testid="collapsedControl"],
+    [data-testid="stSidebarCollapsedControl"] {
+        display: none !important;
     }
     
     /* Spendee Metric Cards styling (theme-aware) */
@@ -2218,52 +2224,29 @@ except Exception:
 
 _sync_stmt_str = _sync_meta.get("statement_date") or ""
 _sync_upd_str = _sync_meta.get("updated_at") or ""
-_sync_sidebar_html = ""
-if _sync_stmt_str or _sync_upd_str:
-    _s_lines = []
-    if _sync_stmt_str:
-        _s_lines.append(f"<div>🏦 <b style='color:#E2E8F0;'>Hesap Özeti:</b> {_sync_stmt_str}</div>")
-    if _sync_upd_str:
-        _s_lines.append(f"<div>🕒 <b style='color:#E2E8F0;'>Güncelleme:</b> {_sync_upd_str}</div>")
-    _sync_sidebar_html = (
-        "<div style='margin-top:8px; padding:6px 8px; border-radius:8px; "
-        "background:rgba(59,130,246,0.08); border:1px solid rgba(59,130,246,0.22); "
-        "font-size:0.70rem; color:#94A3B8; line-height:1.5; text-align:left;'>"
-        + "".join(_s_lines)
-        + "</div>"
-    )
+menu_selection = st.session_state["menu_selection"]
 
 _db_pill_html = (
-    "<span style='display:inline-block; margin-top:6px; padding:3px 10px; border-radius:999px; font-size:0.72rem; font-weight:700; background:rgba(16,185,129,0.12); color:#10B981; border:1px solid rgba(16,185,129,0.28);'>🟢 Bulut (Supabase)</span>"
+    "<span style='display:inline-block; padding:2px 9px; border-radius:999px; font-size:0.70rem; font-weight:700; background:rgba(16,185,129,0.12); color:#10B981; border:1px solid rgba(16,185,129,0.28); margin-left:8px;'>🟢 Bulut</span>"
     if is_using_supabase()
-    else "<span style='display:inline-block; margin-top:6px; padding:3px 10px; border-radius:999px; font-size:0.72rem; font-weight:700; background:rgba(245,158,11,0.12); color:#F59E0B; border:1px solid rgba(245,158,11,0.28);'>🟡 Yerel (SQLite)</span>"
+    else "<span style='display:inline-block; padding:2px 9px; border-radius:999px; font-size:0.70rem; font-weight:700; background:rgba(245,158,11,0.12); color:#F59E0B; border:1px solid rgba(245,158,11,0.28); margin-left:8px;'>🟡 Yerel</span>"
 )
 
-st.sidebar.markdown(
-    f"""
-    <div style='text-align: center; margin-bottom: 14px;'>
-        <h2 style='margin-bottom: 2px; color: #3B82F6;'>🧭 ODTÜ Oryantiring</h2>
-        <div style='font-size: 0.78rem; color: #94A3B8; font-weight: 600; letter-spacing: 1px; text-transform: uppercase;'>Mali Yönetim</div>
-        {_db_pill_html}
-        {_sync_sidebar_html}
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-st.sidebar.markdown("---")
-menu_selection = st.sidebar.radio(
-    "Menü",
-    menu_options,
-    key="menu_selection",
-    label_visibility="collapsed",
-)
-
-st.sidebar.markdown("---")
-if st.sidebar.button("🚪 Çıkış Yap", use_container_width=True):
-    st.session_state["authenticated"] = False
-    if "auth" in st.query_params:
-        del st.query_params["auth"]
-    st.rerun()
+_top_l, _top_r = st.columns([6, 1])
+with _top_l:
+    st.markdown(
+        f"<div style='display:flex; align-items:center; padding-top:4px;'>"
+        f"<span style='font-weight:800; font-size:1.0rem; color:#3B82F6;'>🧭 ODTÜ Oryantiring</span>"
+        f"<span style='font-size:0.76rem; color:#64748B; margin-left:8px; font-weight:600;'>Mali Yönetim</span>"
+        f"{_db_pill_html}</div>",
+        unsafe_allow_html=True,
+    )
+with _top_r:
+    if st.button("🚪 Çıkış", key="top_logout_btn", use_container_width=True):
+        st.session_state["authenticated"] = False
+        if "auth" in st.query_params:
+            del st.query_params["auth"]
+        st.rerun()
 
 
 # --- MAIN PAGE RENDERER ---
