@@ -40,6 +40,8 @@ KADEME_PREFIX = "__KADEME__::"
 KADEME_CAT_ID = -1
 SYNC_META_PREFIX = "__SYNC_META__::"
 SYNC_META_CAT_ID = -2
+FORMA_META_PREFIX = "__FORMA_META__::"
+FORMA_META_CAT_ID = -3
 
 TABLES = {
     "members": ("ory_members", "members"),
@@ -158,15 +160,25 @@ def _decode_fee_row(row: dict) -> dict:
     r = dict(row)
     raw_name = str(r.get("name") or "")
     r["raw_name"] = raw_name
-    r["is_meta"] = (r.get("category_id") == SYNC_META_CAT_ID) or raw_name.startswith(SYNC_META_PREFIX)
+    r["is_meta"] = (
+        (r.get("category_id") in (SYNC_META_CAT_ID, FORMA_META_CAT_ID))
+        or raw_name.startswith(SYNC_META_PREFIX)
+        or raw_name.startswith(FORMA_META_PREFIX)
+    )
     if r["is_meta"]:
         r["is_kademe"] = False
-        meta_str = raw_name[len(SYNC_META_PREFIX):] if raw_name.startswith(SYNC_META_PREFIX) else "{}"
+        if raw_name.startswith(FORMA_META_PREFIX) or r.get("category_id") == FORMA_META_CAT_ID:
+            r["meta_kind"] = "forma"
+            meta_str = raw_name[len(FORMA_META_PREFIX):] if raw_name.startswith(FORMA_META_PREFIX) else "{}"
+            r["name"] = "__FORMA_META__"
+        else:
+            r["meta_kind"] = "sync"
+            meta_str = raw_name[len(SYNC_META_PREFIX):] if raw_name.startswith(SYNC_META_PREFIX) else "{}"
+            r["name"] = "__SYNC_META__"
         try:
             r["meta"] = json.loads(meta_str)
         except Exception:
             r["meta"] = {}
-        r["name"] = "__SYNC_META__"
         r["tariffs"] = []
         r["kademe_id"] = None
         return r
@@ -488,7 +500,7 @@ class FeeStore:
         try:
             for r in self._select_cached("fee_items"):
                 dec = _decode_fee_row(r)
-                if dec.get("is_meta"):
+                if dec.get("is_meta") and dec.get("meta_kind") == "sync":
                     return dict(dec.get("meta") or {})
         except Exception:
             pass
@@ -507,13 +519,40 @@ class FeeStore:
         raw_name = f"{SYNC_META_PREFIX}{payload}"
         existing = None
         for r in self._select_cached("fee_items"):
-            if _decode_fee_row(r).get("is_meta"):
+            dec = _decode_fee_row(r)
+            if dec.get("is_meta") and dec.get("meta_kind") == "sync":
                 existing = r
                 break
         if existing:
             self._update("fee_items", {"name": raw_name, "amount": 0.0, "category_id": SYNC_META_CAT_ID}, existing["id"])
         else:
             self._insert("fee_items", {"name": raw_name, "amount": 0.0, "category_id": SYNC_META_CAT_ID})
+        clear_fees_cache()
+
+    # ---------- forma stok & ön talep verisi ----------
+    def get_forma_meta(self) -> dict:
+        try:
+            for r in self._select_cached("fee_items"):
+                dec = _decode_fee_row(r)
+                if dec.get("is_meta") and dec.get("meta_kind") == "forma":
+                    return dict(dec.get("meta") or {})
+        except Exception:
+            pass
+        return {}
+
+    def set_forma_meta(self, data: dict):
+        payload = json.dumps(data or {}, ensure_ascii=False)
+        raw_name = f"{FORMA_META_PREFIX}{payload}"
+        existing = None
+        for r in self._select_cached("fee_items"):
+            dec = _decode_fee_row(r)
+            if dec.get("is_meta") and dec.get("meta_kind") == "forma":
+                existing = r
+                break
+        if existing:
+            self._update("fee_items", {"name": raw_name, "amount": 0.0, "category_id": FORMA_META_CAT_ID}, existing["id"])
+        else:
+            self._insert("fee_items", {"name": raw_name, "amount": 0.0, "category_id": FORMA_META_CAT_ID})
         clear_fees_cache()
 
     def add_fee_item(self, name, amount, category_id, tariffs=None, kademe_id=None):

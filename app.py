@@ -23,6 +23,7 @@ from utils.hub_views import (
     render_takim_giderleri_hub_view,
     render_aidatlar_hub_view,
 )
+from utils.stats_view import render_general_stats_view
 
 # Database configuration
 DB_PATH = 'ekonomi.db'
@@ -1205,7 +1206,56 @@ def inject_custom_css():
         align-items: center;
         gap: 20px;
         flex-wrap: wrap;
-        margin-bottom: 12px;
+        margin-bottom: 10px;
+    }
+    .hero-topo-card {
+        position: relative;
+        overflow: hidden;
+        border-radius: 22px;
+        padding: 26px 24px 20px 24px;
+        margin: 0.4rem 0 1.2rem 0;
+        text-align: center;
+        background:
+            radial-gradient(circle at 12% 18%, rgba(230, 57, 70, 0.14), transparent 42%),
+            radial-gradient(circle at 88% 82%, rgba(16, 185, 129, 0.14), transparent 45%),
+            linear-gradient(135deg, rgba(15, 23, 42, 0.96) 0%, rgba(23, 33, 54, 0.94) 55%, rgba(15, 23, 42, 0.98) 100%);
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        box-shadow: 0 14px 32px -12px rgba(0, 0, 0, 0.45);
+    }
+    .hero-topo-card::before {
+        content: '';
+        position: absolute;
+        top: 0; left: 0; right: 0;
+        height: 4px;
+        background: linear-gradient(90deg, #E63946 0%, #F59E0B 45%, #10B981 100%);
+    }
+    .hero-topo-svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        opacity: 0.085;
+        pointer-events: none;
+    }
+    .hero-topo-inner {
+        position: relative;
+        z-index: 2;
+    }
+    .hero-projected-pill {
+        display: inline-block;
+        margin-top: 8px;
+        padding: 5px 14px;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 700;
+        background: rgba(16, 185, 129, 0.10);
+        color: #6EE7B7;
+        border: 1px solid rgba(16, 185, 129, 0.28);
+    }
+    @media (max-width: 768px) {
+        .balance-main { font-size: 1.95rem !important; }
+        .balance-badge { font-size: 0.95rem !important; padding: 4px 9px !important; }
+        .hero-topo-card { padding: 18px 14px 16px 14px; }
     }
     .balance-main {
         font-size: 2.6rem;
@@ -2190,6 +2240,7 @@ menu_options = [
     "🏠 Takım Giderleri",
     "🎓 Aidatlar",
     "🤝 Borç & Alacak",
+    "📊 İstatistikler",
     "📑 İşlemler & Ayarlar",
 ]
 _LEGACY_ROUTE_MAP = {
@@ -2252,7 +2303,7 @@ with _top_r:
 # --- MAIN PAGE RENDERER ---
 
 # Run simulation only on pages that use it for instant speed on other pages
-if menu_selection in ("🏠 Ana Sayfa", "📑 İşlemler & Ayarlar"):
+if menu_selection in ("🏠 Ana Sayfa", "📊 İstatistikler", "📑 İşlemler & Ayarlar"):
     book_vault, total_interest_earned, daily_log, accumulated_interest = run_simulation()
     current_vault = book_vault
 else:
@@ -2272,15 +2323,16 @@ if menu_selection == "🏠 Ana Sayfa":
     except Exception:
         pending_fees_total = 0.0
     total_receivable = total_receivable_manual + pending_fees_total
+    projected_vault = current_vault + total_receivable - total_payable
 
-    # 1. Centered Header Display (Main Vault)
+    # 1. Topographic Contour Hero Banner (ODTÜ Oryantiring Identity)
     _extra_notes = []
     if accumulated_interest > 0:
         _extra_notes.append(f"⏳ Hesaba Geçecek Birikmiş Net Faiz: +{accumulated_interest:,.2f} TL")
     if pending_fees_total > 0:
         _extra_notes.append(f"💳 Bekleyen Ücret/Kademe Tahsilatı: {pending_fees_total:,.2f} TL")
     _notes_html = (
-        "<div style='font-size: 0.78rem; color: #8B5CF6; font-weight: 600; margin-top: 6px; text-align: center;'>"
+        "<div style='font-size: 0.77rem; color: #A78BFA; font-weight: 600; margin-top: 8px; text-align: center;'>"
         + " &nbsp;|&nbsp; ".join(_extra_notes)
         + "</div>"
         if _extra_notes
@@ -2288,27 +2340,45 @@ if menu_selection == "🏠 Ana Sayfa":
     )
     _single_sync_dt = _sync_stmt_str or _sync_upd_str
     _sync_dash_html = (
-        "<div style='margin-top:8px; text-align:center;'>"
-        "<span style='display:inline-block; padding:4px 12px; border-radius:999px; font-size:0.74rem; "
-        "background:rgba(59,130,246,0.10); color:#93C5FD; border:1px solid rgba(59,130,246,0.28);'>"
-        f"🕒 Son Güncelleme: <b>{_single_sync_dt}</b>"
-        "</span></div>"
+        f"<span style='display:inline-block; padding:4px 12px; border-radius:999px; font-size:0.74rem; "
+        f"background:rgba(59,130,246,0.10); color:#93C5FD; border:1px solid rgba(59,130,246,0.28);'>"
+        f"🕒 Son Güncelleme: <b>{_single_sync_dt}</b></span>"
         if _single_sync_dt
         else ""
     )
+    _proj_pill_html = (
+        f"<span class='hero-projected-pill'>🎯 Tahmini Kalan Kasa (Alacak − Verilecek): <b>{projected_vault:,.2f} TL</b></span>"
+    )
+    _topo_svg = (
+        "<svg class='hero-topo-svg' viewBox='0 0 1200 320' preserveAspectRatio='none' xmlns='http://www.w3.org/2000/svg'>"
+        "<g fill='none' stroke='#94A3B8' stroke-width='1.4'>"
+        "<path d='M-50,60 C180,10 320,140 540,95 C760,50 920,170 1250,80'/>"
+        "<path d='M-50,115 C200,55 340,195 570,140 C800,85 950,210 1250,130'/>"
+        "<path d='M-50,175 C210,120 370,250 610,190 C840,135 980,255 1250,185'/>"
+        "<path d='M-50,235 C240,185 410,300 660,245 C890,195 1020,295 1250,245'/>"
+        "<ellipse cx='170' cy='160' rx='110' ry='52'/><ellipse cx='170' cy='160' rx='62' ry='28'/>"
+        "<ellipse cx='1030' cy='140' rx='130' ry='60'/><ellipse cx='1030' cy='140' rx='75' ry='34'/>"
+        "</g></svg>"
+    )
 
     st.markdown(f"""
-    <div style="text-align: center; margin: 0.8rem 0 1.2rem 0; font-family: 'Plus Jakarta Sans', sans-serif;">
-        <div class="balance-header-grid">
-            <div class="balance-badge badge-payable">( - {total_payable:,.2f} TL )</div>
-            <div class="balance-main">{current_vault:,.2f} TL</div>
-            <div class="balance-badge badge-receivable">( + {total_receivable:,.2f} TL )</div>
+    <div class="hero-topo-card">
+        {_topo_svg}
+        <div class="hero-topo-inner">
+            <div style="font-size: 0.74rem; color: #94A3B8; text-transform: uppercase; letter-spacing: 2.2px; font-weight: 700; margin-bottom: 10px;">
+                🧭 ODTÜ ORYANTİRİNG TAKIMI · GÜNCEL KASA DENGESİ
+            </div>
+            <div class="balance-header-grid">
+                <div class="balance-badge badge-payable">( − {total_payable:,.2f} TL )</div>
+                <div class="balance-main">{current_vault:,.2f} TL</div>
+                <div class="balance-badge badge-receivable">( + {total_receivable:,.2f} TL )</div>
+            </div>
+            <div style="display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:10px; margin-top:6px;">
+                {_proj_pill_html}
+                {_sync_dash_html}
+            </div>
+            {_notes_html}
         </div>
-        <div style="font-size: 0.78rem; color: #64748B; margin-top: 6px; text-transform: uppercase; letter-spacing: 2px; font-weight: 700;">
-            🧭 ODTÜ ORYANTİRİNG · GÜNCEL KASA DENGESİ
-        </div>
-        {_notes_html}
-        {_sync_dash_html}
     </div>
     """, unsafe_allow_html=True)
 
@@ -2431,6 +2501,27 @@ elif menu_selection == "🎓 Aidatlar":
         categories=get_categories(),
         invalidate_cb=invalidate_cache,
         today_date=today_date,
+        nav_cb=_nav_to,
+    )
+
+
+elif menu_selection == "📊 İstatistikler":
+    _st_dt = get_pending_debts_totals()
+    _st_pf = 0.0
+    try:
+        if _fee_store_global.ensure()[0]:
+            _st_pf = _fee_store_global.get_pending_fees_total()
+    except Exception:
+        _st_pf = 0.0
+    render_general_stats_view(
+        transactions=get_transactions(),
+        categories=get_categories(),
+        debts=get_debts(),
+        fee_store=_fee_store_global,
+        current_vault=current_vault,
+        total_interest_earned=total_interest_earned,
+        total_payable=_st_dt["Verilecek"],
+        total_receivable=_st_dt["Alınacak"] + _st_pf,
         nav_cb=_nav_to,
     )
 
