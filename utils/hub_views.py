@@ -147,7 +147,7 @@ def compute_hub_summaries(transactions, categories, debts, fee_store):
     except Exception:
         fees_ok = False
 
-    # 1. KADEMELER (+ per-stage collection progress!)
+    # 1. KADEMELER (+ per-stage collection progress & pending payables!)
     kademe_fee_ids = {f["id"] for f in fee_items if f.get("kademe_id") is not None}
     kademe_income = sum(float(t["amount"]) for t in txs if t.get("type") == "Gelir" and _is_kademe_tx(t))
     kademe_expense = sum(float(t["amount"]) for t in txs if t.get("type") == "Gider" and _is_kademe_tx(t))
@@ -155,6 +155,13 @@ def compute_hub_summaries(transactions, categories, debts, fee_store):
         float(d["amount"])
         for d in fee_debts_all
         if d["status"] == "Bekliyor" and d["fee_item"]["id"] in kademe_fee_ids
+    )
+    kademe_pending_expense = sum(
+        float(d["amount"])
+        for d in debts
+        if d.get("status") == "Bekliyor"
+        and d.get("type") == "Verilecek"
+        and _tr_low(d.get("category_name")) in KADEME_EXPENSE_CATS
     )
     kademe_progress = []
     for k in kademeler:
@@ -230,6 +237,7 @@ def compute_hub_summaries(transactions, categories, debts, fee_store):
         "kademe_income": kademe_income,
         "kademe_expense": kademe_expense,
         "kademe_pending": kademe_pending,
+        "kademe_pending_expense": kademe_pending_expense,
         "kademe_progress": kademe_progress,
         "forma_income": forma_income,
         "forma_count": len(forma_txs),
@@ -383,14 +391,14 @@ def render_home_hub_cards(summary: dict, total_payable: float, total_receivable:
                 </div>
                 <div class="hub-stats" style="margin-top:12px;">
                     <div>
-                        <div class="hub-stat-lbl">Kademe Gelir / Gider</div>
-                        <div class="hub-stat-val" style="color:#10B981;">+{summary['kademe_income']:,.0f} TL</div>
-                        <div style="font-size:0.72rem; color:#EF4444; font-weight:600;">-{summary['kademe_expense']:,.0f} TL gerçekleşen</div>
+                        <div class="hub-stat-lbl">Gerçekleşen Gelir / Gider</div>
+                        <div class="hub-stat-val" style="color:#10B981;">+{summary['kademe_income']:,.0f} TL <span style="font-size:0.70rem; color:#94A3B8; font-weight:500;">alınan</span></div>
+                        <div style="font-size:0.80rem; color:#EF4444; font-weight:700; margin-top:2px;">−{summary['kademe_expense']:,.0f} TL <span style="font-size:0.70rem; color:#94A3B8; font-weight:500;">ödenen</span></div>
                     </div>
                     <div>
-                        <div class="hub-stat-lbl">Bekleyen Tahsilat</div>
-                        <div class="hub-stat-val" style="color:#F59E0B;">{summary['kademe_pending']:,.0f} TL</div>
-                        <div style="font-size:0.72rem; color:#94A3B8;">Otel, ulaşım & kahvaltı</div>
+                        <div class="hub-stat-lbl">Beklenen Gelir / Gider</div>
+                        <div class="hub-stat-val" style="color:#F59E0B;">+{summary['kademe_pending']:,.0f} TL <span style="font-size:0.70rem; color:#94A3B8; font-weight:500;">gelecek</span></div>
+                        <div style="font-size:0.80rem; color:#F87171; font-weight:700; margin-top:2px;">−{summary['kademe_pending_expense']:,.0f} TL <span style="font-size:0.70rem; color:#94A3B8; font-weight:500;">ödenecek</span></div>
                     </div>
                 </div>
             </div>
