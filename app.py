@@ -2286,18 +2286,14 @@ if menu_selection == "🏠 Ana Sayfa":
         if _extra_notes
         else ""
     )
-    _sync_badge_parts = []
-    if _sync_stmt_str:
-        _sync_badge_parts.append(f"🏦 Son Hesap Özeti: <b>{_sync_stmt_str}</b>")
-    if _sync_upd_str:
-        _sync_badge_parts.append(f"🕒 Güncelleme: <b>{_sync_upd_str}</b>")
+    _single_sync_dt = _sync_stmt_str or _sync_upd_str
     _sync_dash_html = (
         "<div style='margin-top:8px; text-align:center;'>"
         "<span style='display:inline-block; padding:4px 12px; border-radius:999px; font-size:0.74rem; "
         "background:rgba(59,130,246,0.10); color:#93C5FD; border:1px solid rgba(59,130,246,0.28);'>"
-        + " &nbsp;·&nbsp; ".join(_sync_badge_parts)
-        + "</span></div>"
-        if _sync_badge_parts
+        f"🕒 Son Güncelleme: <b>{_single_sync_dt}</b>"
+        "</span></div>"
+        if _single_sync_dt
         else ""
     )
 
@@ -3521,16 +3517,14 @@ elif menu_selection == "📑 İşlemler & Ayarlar":
                     else:
                         st.toast(f"{msg}", icon="🔴")
 
-            with st.expander("🏦 Son Hesap Özeti & Güncelleme Tarihi", expanded=False):
+            with st.expander("🕒 Son Güncelleme Tarihi", expanded=False):
                 with st.form("sync_meta_edit_form"):
-                    sm_c1, sm_c2 = st.columns(2)
-                    in_stmt = sm_c1.text_input("Hesap Özeti Tarihi / Saati", value=_sync_stmt_str or datetime.now().strftime("%d.%m.%Y %H:%M"))
-                    in_upd = sm_c2.text_input("Uygulama Güncelleme Tarihi / Saati", value=_sync_upd_str or datetime.now().strftime("%d.%m.%Y %H:%M"))
+                    in_stmt = st.text_input("Son Güncelleme Tarihi / Saati", value=_sync_stmt_str or _sync_upd_str or datetime.now().strftime("%d.%m.%Y %H:%M"))
                     if st.form_submit_button("💾 Güncelleme Tarihini Kaydet", type="primary"):
                         if _fee_store_global.ensure()[0]:
-                            _fee_store_global.set_sync_meta(in_stmt, in_upd, source=_sync_meta.get("source") or "Manuel")
+                            _fee_store_global.set_sync_meta(in_stmt, in_stmt, source=_sync_meta.get("source") or "Manuel")
                             invalidate_cache()
-                            st.toast("✅ Hesap özeti güncelleme tarihi kaydedildi!")
+                            st.toast("✅ Son güncelleme tarihi kaydedildi!")
                             st.rerun()
 
             st.markdown("---")
