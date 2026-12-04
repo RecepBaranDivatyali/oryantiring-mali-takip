@@ -351,9 +351,9 @@ def render_home_hub_cards(summary: dict, total_payable: float, total_receivable:
             margin-bottom: -16px;
             min-height: 88px;
         }
-        /* Seamlessly attach hub card footer button to card above */
-        div[data-testid="stVerticalBlock"]:has(.hub-card) div[data-testid="stButton"] > button,
-        div[data-testid="stVerticalBlock"]:has(.mini-strip-card) div[data-testid="stButton"] > button {
+        /* Seamlessly attach hub card footer button to its own column card ONLY */
+        div[data-testid="stColumn"]:has(.hub-card):not(:has(div[data-testid="stColumn"])) div[data-testid="stButton"] > button,
+        div[data-testid="stColumn"]:has(.mini-strip-card):not(:has(div[data-testid="stColumn"])) div[data-testid="stButton"] > button {
             border-radius: 0 0 16px 16px !important;
             border-top: 1px solid rgba(148,163,184,0.16) !important;
             font-weight: 700 !important;
@@ -361,9 +361,23 @@ def render_home_hub_cards(summary: dict, total_payable: float, total_receivable:
             padding-bottom: 0.55rem !important;
         }
         @media (max-width: 768px) {
-            .hub-card { min-height: auto; padding: 16px; }
+            /* Mobile stVerticalBlock gap is 0.5rem (8px) -> match negative margin cleanly with zero overlap */
+            .hub-card {
+                min-height: auto;
+                padding: 15px 15px 14px 15px;
+                margin-bottom: -8px !important;
+            }
+            .mini-strip-card {
+                min-height: auto;
+                padding: 12px 14px;
+                margin-bottom: -8px !important;
+            }
             .hub-title { font-size: 1.05rem; }
             .hub-stat-val { font-size: 0.96rem; }
+            div[data-testid="stColumn"]:has(.hub-card):not(:has(div[data-testid="stColumn"])),
+            div[data-testid="stColumn"]:has(.mini-strip-card):not(:has(div[data-testid="stColumn"])) {
+                margin-bottom: 6px !important;
+            }
         }
         </style>
         """,

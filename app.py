@@ -1093,11 +1093,14 @@ def inject_custom_css():
     /* Google Fonts */
     @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Outfit:wght@300;400;500;600;700;800&display=swap');
     
-    html, body, [class*="css"], .stApp {
+    html, body, .stApp {
         font-family: 'Plus Jakarta Sans', 'Outfit', 'Inter', sans-serif;
         font-size: 0.88rem !important;
         overflow-x: hidden !important;
         max-width: 100vw !important;
+    }
+    [class*="css"] {
+        font-family: 'Plus Jakarta Sans', 'Outfit', 'Inter', sans-serif;
     }
     
     /* Typography Overrides */
@@ -1111,15 +1114,21 @@ def inject_custom_css():
         font-size: 1.15rem !important;
     }
     
-    /* Hide top header bar and sidebar completely for clean card-based layout */
+    /* Hide top header bar and sidebar completely (including Streamlit 1.57 testids) */
     header[data-testid="stHeader"] {
         background: transparent;
     }
     section[data-testid="stSidebar"],
     [data-testid="stSidebar"],
     [data-testid="collapsedControl"],
-    [data-testid="stSidebarCollapsedControl"] {
+    [data-testid="stSidebarCollapsedControl"],
+    [data-testid="stExpandSidebarButton"],
+    [data-testid="stSidebarCollapseButton"] {
         display: none !important;
+    }
+    div[data-testid="stMainBlockContainer"] {
+        padding-top: 2.0rem !important;
+        padding-bottom: 2.5rem !important;
     }
     
     /* Spendee Metric Cards styling (theme-aware) */
@@ -1261,10 +1270,10 @@ def inject_custom_css():
         font-size: 2.6rem;
         font-weight: 850;
         letter-spacing: -1px;
+        color: #60A5FA;
         background: linear-gradient(135deg, #3B82F6, #10B981);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
-        filter: drop-shadow(0 2px 8px rgba(59, 130, 246, 0.1));
         padding: 0 10px;
     }
     .balance-badge {
@@ -1357,7 +1366,7 @@ def inject_custom_css():
     
     /* Debt action button row: precisely target the DIRECT parent stHorizontalBlock using deep-path :has() */
     /* This prevents matching ancestor containers that also contain .debt-btn-row deep inside */
-    div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] > div[data-testid="stVerticalBlock"] > div[data-testid="element-container"] span.debt-btn-row) {
+    div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] > div[data-testid="stVerticalBlock"] > :is(div[data-testid="stElementContainer"], div[data-testid="element-container"]) span.debt-btn-row) {
         flex-direction: row !important;
         flex-wrap: nowrap !important;
         align-items: center !important;
@@ -1367,7 +1376,7 @@ def inject_custom_css():
         margin-top: 4px !important;
         margin-bottom: 12px !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] > div[data-testid="stVerticalBlock"] > div[data-testid="element-container"] span.debt-btn-row) > div[data-testid="stColumn"] {
+    div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] > div[data-testid="stVerticalBlock"] > :is(div[data-testid="stElementContainer"], div[data-testid="element-container"]) span.debt-btn-row) > div[data-testid="stColumn"] {
         width: 44px !important;
         min-width: 44px !important;
         max-width: 44px !important;
@@ -1598,27 +1607,48 @@ def inject_custom_css():
     
     /* Mobile-specific adjustments for native-app feel */
     @media (max-width: 768px) {
-        /* Reduce side padding on mobile to maximize content width */
+        /* Reduce side padding on mobile to maximize content width (Streamlit 1.57 stMainBlockContainer + legacy fallback) */
+        div[data-testid="stMainBlockContainer"],
         div[data-testid="stAppViewBlockContainer"] {
-            padding: 0.75rem 0.5rem !important;
+            padding: 1.6rem 0.65rem 2rem 0.65rem !important;
+        }
+
+        /* Keep top brand + logout bar on a single compact horizontal row on mobile */
+        div[data-testid="stHorizontalBlock"]:has(.top-bar-marker) {
+            display: flex !important;
+            flex-direction: row !important;
+            flex-wrap: nowrap !important;
+            align-items: center !important;
+            justify-content: space-between !important;
+            gap: 8px !important;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.top-bar-marker) > div[data-testid="stColumn"]:first-child {
+            flex: 1 1 auto !important;
+            min-width: 0 !important;
+            width: auto !important;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.top-bar-marker) > div[data-testid="stColumn"]:last-child {
+            flex: 0 0 auto !important;
+            width: auto !important;
+            min-width: 84px !important;
         }
         
         /* Smaller font sizes on mobile */
         h1 {
-            font-size: 1.45rem !important;
+            font-size: 1.38rem !important;
         }
         h2 {
-            font-size: 1.2rem !important;
+            font-size: 1.15rem !important;
         }
         h3 {
             font-size: 1.0rem !important;
         }
         .metric-value {
-            font-size: 1.25rem !important;
+            font-size: 1.18rem !important;
         }
         .metric-title {
-            font-size: 0.65rem !important;
-            letter-spacing: 0.8px;
+            font-size: 0.66rem !important;
+            letter-spacing: 0.6px;
         }
         
         /* Reduce spacing between stacked vertical columns */
@@ -1628,7 +1658,7 @@ def inject_custom_css():
         
         /* Make selectbox options and form fields feel more tap-friendly */
         .stTextInput>div>div>input, .stSelectbox>div>div>div, .stNumberInput>div>div>input, .stDateInput>div>div>input {
-            height: 40px !important; /* Slightly larger for easier finger tapping */
+            height: 40px !important;
             font-size: 0.88rem !important;
         }
         
@@ -1650,19 +1680,19 @@ def inject_custom_css():
             grid-template-areas: 
                 "main main"
                 "payable receivable" !important;
-            gap: 12px 16px !important;
+            gap: 10px 12px !important;
             justify-items: center !important;
             align-items: center !important;
         }
         .balance-main {
             grid-area: main !important;
-            font-size: 1.95rem !important;
+            font-size: 1.9rem !important;
             padding: 0 !important;
-            line-height: 1.2 !important;
+            line-height: 1.18 !important;
         }
         .balance-badge {
-            font-size: 0.95rem !important;
-            padding: 5px 10px !important;
+            font-size: 0.88rem !important;
+            padding: 4px 10px !important;
             border-radius: 10px !important;
             width: fit-content !important;
         }
@@ -1674,16 +1704,14 @@ def inject_custom_css():
             grid-area: receivable !important;
             justify-self: start !important;
         }
-
-        /* Prevent horizontal overflow on mobile viewports */
-        html, body, [data-testid="stAppViewBlockContainer"] {
-            overflow-x: hidden !important;
-            max-width: 100vw !important;
+        .hero-projected-pill {
+            font-size: 0.72rem !important;
+            padding: 4px 11px !important;
         }
 
         /* Metric cards vertical gap fix on mobile */
         .metric-card {
-            margin-bottom: 16px !important;
+            margin-bottom: 6px !important;
         }
 
         /* Emoji selector grid on mobile: force it to stay in a compact flex grid */
@@ -1704,35 +1732,41 @@ def inject_custom_css():
             padding: 0 !important;
         }
 
-        /* Metric cards row layout on mobile: keep in a single row */
+        /* Top 3 KPI Metric cards on mobile: clean 2 + 1 grid (no cramped 33% squeezing) */
         div[data-testid="stHorizontalBlock"]:has(.metric-marker):not(:has(div[data-testid="stHorizontalBlock"])) {
+            display: flex !important;
             flex-direction: row !important;
-            flex-wrap: nowrap !important;
+            flex-wrap: wrap !important;
             align-items: stretch !important;
-            gap: 6px !important;
+            gap: 8px !important;
         }
         div[data-testid="stHorizontalBlock"]:has(.metric-marker):not(:has(div[data-testid="stHorizontalBlock"])) > div[data-testid="stColumn"] {
-            width: 33.333% !important;
-            min-width: 0 !important;
-            flex-grow: 1 !important;
-            flex-shrink: 0 !important;
+            width: calc(50% - 4px) !important;
+            min-width: calc(50% - 4px) !important;
+            flex: 1 1 calc(50% - 4px) !important;
             margin: 0 !important;
         }
+        div[data-testid="stHorizontalBlock"]:has(.metric-marker):not(:has(div[data-testid="stHorizontalBlock"])) > div[data-testid="stColumn"]:last-child {
+            width: 100% !important;
+            min-width: 100% !important;
+            flex: 1 1 100% !important;
+        }
         div[data-testid="stHorizontalBlock"]:has(.metric-marker):not(:has(div[data-testid="stHorizontalBlock"])) .metric-card {
-            padding: 8px 10px !important;
-            min-height: 90px !important;
+            padding: 10px 12px !important;
+            min-height: 82px !important;
+            margin-bottom: 0 !important;
         }
         div[data-testid="stHorizontalBlock"]:has(.metric-marker):not(:has(div[data-testid="stHorizontalBlock"])) .metric-value {
-            font-size: 1.05rem !important;
+            font-size: 1.12rem !important;
         }
         div[data-testid="stHorizontalBlock"]:has(.metric-marker):not(:has(div[data-testid="stHorizontalBlock"])) .metric-title {
-            font-size: 0.62rem !important;
-            letter-spacing: 0px !important;
+            font-size: 0.64rem !important;
+            letter-spacing: 0.2px !important;
         }
         div[data-testid="stHorizontalBlock"]:has(.metric-marker):not(:has(div[data-testid="stHorizontalBlock"])) .metric-sub {
             display: block !important;
-            font-size: 0.58rem !important;
-            line-height: 1.1 !important;
+            font-size: 0.64rem !important;
+            line-height: 1.2 !important;
             margin-top: 4px !important;
         }
 
@@ -2300,9 +2334,10 @@ _db_pill_html = (
 _top_l, _top_r = st.columns([6, 1])
 with _top_l:
     st.markdown(
-        f"<div style='display:flex; align-items:center; padding-top:4px;'>"
+        f"<div style='display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding-top:4px;'>"
+        f"<span class='top-bar-marker'></span>"
         f"<span style='font-weight:800; font-size:1.0rem; color:#3B82F6;'>🧭 ODTÜ Oryantiring</span>"
-        f"<span style='font-size:0.76rem; color:#64748B; margin-left:8px; font-weight:600;'>Mali Yönetim</span>"
+        f"<span style='font-size:0.74rem; color:#64748B; font-weight:600;'>Mali Yönetim</span>"
         f"{_db_pill_html}</div>",
         unsafe_allow_html=True,
     )
