@@ -506,13 +506,17 @@ class FeeStore:
             pass
         return {}
 
-    def set_sync_meta(self, statement_date: str, updated_at: str = None, source: str = ""):
+    def set_sync_meta(self, statement_date: str, updated_at: str = None, source: str = "", usd_reserve: float = None):
         updated_at = updated_at or datetime.now().strftime("%d.%m.%Y %H:%M")
+        prev = self.get_sync_meta()
+        if usd_reserve is None:
+            usd_reserve = float(prev.get("usd_reserve", 1000.0))
         payload = json.dumps(
             {
                 "statement_date": str(statement_date).strip(),
                 "updated_at": str(updated_at).strip(),
                 "source": str(source).strip(),
+                "usd_reserve": float(usd_reserve),
             },
             ensure_ascii=False,
         )

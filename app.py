@@ -2273,8 +2273,22 @@ try:
 except Exception:
     _sync_meta = {}
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _get_live_usd_try():
+    try:
+        r = _get_http_session().get("https://open.er-api.com/v6/latest/USD", timeout=3)
+        if r.status_code == 200:
+            rate = float((r.json().get("rates") or {}).get("TRY") or 0.0)
+            if rate > 1.0:
+                return rate
+    except Exception:
+        pass
+    return None
+
+
 _sync_stmt_str = _sync_meta.get("statement_date") or ""
 _sync_upd_str = _sync_meta.get("updated_at") or ""
+_usd_reserve = float(_sync_meta.get("usd_reserve", 1000.0) or 0.0)
 menu_selection = st.session_state["menu_selection"]
 
 _db_pill_html = (
@@ -2349,6 +2363,15 @@ if menu_selection == "🏠 Ana Sayfa":
     _proj_pill_html = (
         f"<span class='hero-projected-pill'>🎯 Tahmini Kalan Kasa (Alacak − Verilecek): <b>{projected_vault:,.2f} TL</b></span>"
     )
+    _usd_pill_html = ""
+    if _usd_reserve > 0:
+        _usd_rate = _get_live_usd_try()
+        _usd_try_str = f" <span style='opacity:0.85;'>(≈ {_usd_reserve * _usd_rate:,.0f} TL)</span>" if _usd_rate else ""
+        _usd_pill_html = (
+            "<span style='display:inline-block; padding:5px 13px; border-radius:999px; font-size:0.76rem; font-weight:700; "
+            "background:rgba(245,158,11,0.12); color:#FCD34D; border:1px solid rgba(245,158,11,0.32);'>"
+            f"💵 Döviz Rezervi: <b>${_usd_reserve:,.0f}</b>{_usd_try_str}</span>"
+        )
     _topo_svg = (
         "<svg class='hero-topo-svg' viewBox='0 0 1200 320' preserveAspectRatio='none' xmlns='http://www.w3.org/2000/svg'>"
         "<g fill='none' stroke='#94A3B8' stroke-width='1.4'>"
@@ -2375,6 +2398,7 @@ if menu_selection == "🏠 Ana Sayfa":
             </div>
             <div style="display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:10px; margin-top:6px;">
                 {_proj_pill_html}
+                {_usd_pill_html}
                 {_sync_dash_html}
             </div>
             {_notes_html}
@@ -3608,14 +3632,16 @@ elif menu_selection == "📑 İşlemler & Ayarlar":
                     else:
                         st.toast(f"{msg}", icon="🔴")
 
-            with st.expander("🕒 Son Güncelleme Tarihi", expanded=False):
+            with st.expander("🕒 Son Güncelleme & Döviz Rezervi", expanded=False):
                 with st.form("sync_meta_edit_form"):
-                    in_stmt = st.text_input("Son Güncelleme Tarihi / Saati", value=_sync_stmt_str or _sync_upd_str or datetime.now().strftime("%d.%m.%Y %H:%M"))
-                    if st.form_submit_button("💾 Güncelleme Tarihini Kaydet", type="primary"):
+                    sm_c1, sm_c2 = st.columns(2)
+                    in_stmt = sm_c1.text_input("Son Güncelleme Tarihi / Saati", value=_sync_stmt_str or _sync_upd_str or datetime.now().strftime("%d.%m.%Y %H:%M"))
+                    in_usd = sm_c2.number_input("💵 Döviz Rezervi (USD)", min_value=0.0, max_value=1000000.0, value=_usd_reserve, step=50.0, format="%.0f")
+                    if st.form_submit_button("💾 Kaydet", type="primary"):
                         if _fee_store_global.ensure()[0]:
-                            _fee_store_global.set_sync_meta(in_stmt, in_stmt, source=_sync_meta.get("source") or "Manuel")
+                            _fee_store_global.set_sync_meta(in_stmt, in_stmt, source=_sync_meta.get("source") or "Manuel", usd_reserve=in_usd)
                             invalidate_cache()
-                            st.toast("✅ Son güncelleme tarihi kaydedildi!")
+                            st.toast("✅ Güncelleme tarihi ve döviz rezervi kaydedildi!")
                             st.rerun()
 
             st.markdown("---")
