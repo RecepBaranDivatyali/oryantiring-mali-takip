@@ -69,6 +69,8 @@ def _is_open_text(text: str) -> bool:
 def _is_kademe_tx(tx: dict) -> bool:
     cname = _tr_low(tx.get("category_name") or "")
     desc = _tr_low(tx.get("description") or "")
+    if "beynam" in desc or "antrenman" in desc:
+        return False
     if cname in KADEME_INCOME_CATS or cname in KADEME_EXPENSE_CATS:
         return True
     if cname == "takımla yemek" and ("tokat" in desc or "kahvaltı restoran" in desc):
