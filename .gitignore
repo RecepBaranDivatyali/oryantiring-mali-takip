@@ -2,6 +2,9 @@
 ekonomi.db
 *.db
 *.sqlite
+*.xlsx
+~$*.xlsx
+scratch_*
 yedekler/
 .streamlit/secrets.toml
 

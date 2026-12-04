@@ -38,6 +38,8 @@ DEFAULT_TIME_RANGE = "05:00 - 18:15"
 META_SEP = "\n__META__"
 KADEME_PREFIX = "__KADEME__::"
 KADEME_CAT_ID = -1
+SYNC_META_PREFIX = "__SYNC_META__::"
+SYNC_META_CAT_ID = -2
 
 TABLES = {
     "members": ("ory_members", "members"),
@@ -156,6 +158,18 @@ def _decode_fee_row(row: dict) -> dict:
     r = dict(row)
     raw_name = str(r.get("name") or "")
     r["raw_name"] = raw_name
+    r["is_meta"] = (r.get("category_id") == SYNC_META_CAT_ID) or raw_name.startswith(SYNC_META_PREFIX)
+    if r["is_meta"]:
+        r["is_kademe"] = False
+        meta_str = raw_name[len(SYNC_META_PREFIX):] if raw_name.startswith(SYNC_META_PREFIX) else "{}"
+        try:
+            r["meta"] = json.loads(meta_str)
+        except Exception:
+            r["meta"] = {}
+        r["name"] = "__SYNC_META__"
+        r["tariffs"] = []
+        r["kademe_id"] = None
+        return r
     r["is_kademe"] = (r.get("category_id") == KADEME_CAT_ID) or raw_name.startswith(KADEME_PREFIX)
     if r["is_kademe"]:
         disp = raw_name[len(KADEME_PREFIX):] if raw_name.startswith(KADEME_PREFIX) else raw_name
@@ -394,7 +408,7 @@ class FeeStore:
     # ---------- kademeler (kafile grupları) ----------
     def kademeler(self):
         all_rows = [_decode_fee_row(r) for r in self._select_cached("fee_items")]
-        k_list = [r for r in all_rows if r["is_kademe"]]
+        k_list = [r for r in all_rows if r["is_kademe"] and not r.get("is_meta")]
         k_list.sort(key=lambda r: (r["name"] or "").casefold())
         all_asg = self._select_cached("assignments")
         mem_names = {m["id"]: m["name"] for m in self.members()}
@@ -461,9 +475,42 @@ class FeeStore:
     # ---------- ücret kalemleri ----------
     def fee_items(self):
         all_rows = [_decode_fee_row(r) for r in self._select_cached("fee_items")]
-        items = [r for r in all_rows if not r["is_kademe"]]
+        items = [r for r in all_rows if not r["is_kademe"] and not r.get("is_meta")]
         items.sort(key=lambda f: (f["name"] or "").casefold())
         return items
+
+    # ---------- hesap özeti senkronizasyon tarihi ----------
+    def get_sync_meta(self) -> dict:
+        try:
+            for r in self._select_cached("fee_items"):
+                dec = _decode_fee_row(r)
+                if dec.get("is_meta"):
+                    return dict(dec.get("meta") or {})
+        except Exception:
+            pass
+        return {}
+
+    def set_sync_meta(self, statement_date: str, updated_at: str = None, source: str = ""):
+        updated_at = updated_at or datetime.now().strftime("%d.%m.%Y %H:%M")
+        payload = json.dumps(
+            {
+                "statement_date": str(statement_date).strip(),
+                "updated_at": str(updated_at).strip(),
+                "source": str(source).strip(),
+            },
+            ensure_ascii=False,
+        )
+        raw_name = f"{SYNC_META_PREFIX}{payload}"
+        existing = None
+        for r in self._select_cached("fee_items"):
+            if _decode_fee_row(r).get("is_meta"):
+                existing = r
+                break
+        if existing:
+            self._update("fee_items", {"name": raw_name, "amount": 0.0, "category_id": SYNC_META_CAT_ID}, existing["id"])
+        else:
+            self._insert("fee_items", {"name": raw_name, "amount": 0.0, "category_id": SYNC_META_CAT_ID})
+        clear_fees_cache()
 
     def add_fee_item(self, name, amount, category_id, tariffs=None, kademe_id=None):
         default_amt = float(tariffs[0]["amount"]) if tariffs else float(amount)
@@ -602,6 +649,53 @@ class FeeStore:
             if a.get("fee_item_id") in valid_fee_ids and a.get("status") != "Ödendi":
                 total += float(a.get("amount") or 0.0)
         return total
+
+    def get_fee_assignments_as_debts(self, categories: list[dict] = None, only_pending: bool = False) -> list[dict]:
+        """Ücret kalemi atamalarını Borç & Alacak / Kişi Bazlı Özet formatında döner."""
+        fees_by_id = {f["id"]: f for f in self.fee_items()}
+        if not fees_by_id:
+            return []
+        mem_map = {m["id"]: m["name"] for m in self.members()}
+        cat_map = {c["id"]: c for c in (categories or [])}
+        out = []
+        for a in self._select_cached("assignments"):
+            fid = a.get("fee_item_id")
+            if fid not in fees_by_id:
+                continue
+            status = "Ödendi" if a.get("status") == "Ödendi" else "Bekliyor"
+            if only_pending and status == "Ödendi":
+                continue
+            amt = float(a.get("amount") or 0.0)
+            if amt <= 0:
+                continue
+            fee = fees_by_id[fid]
+            cat = cat_map.get(fee.get("category_id")) or {}
+            t_name = _match_tariff_name(amt, fee.get("tariffs") or [])
+            fee_label = f"{fee['name']} ({t_name})" if t_name else fee["name"]
+            m_name = mem_map.get(a.get("member_id"), "Bilinmeyen Sporcu")
+            out.append(
+                {
+                    "id": f"fee_{a['id']}",
+                    "assignment_id": a["id"],
+                    "name": m_name,
+                    "amount": amt,
+                    "type": "Alınacak",
+                    "status": status,
+                    "due_date": None,
+                    "paid_date": a.get("paid_date"),
+                    "category_id": fee.get("category_id"),
+                    "category_name": fee_label,
+                    "category_emoji": cat.get("emoji") or "💳",
+                    "category_color": cat.get("color") or "#3B82F6",
+                    "fee_name": fee["name"],
+                    "tariff_name": t_name,
+                    "source": "fee_assignment",
+                    "assignment_row": a,
+                    "fee_item": fee,
+                }
+            )
+        out.sort(key=lambda x: ((x["name"] or "").casefold(), (x["fee_name"] or "").casefold()))
+        return out
 
 
 def get_pending_fees_total(store: FeeStore) -> float:

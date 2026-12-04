@@ -619,32 +619,28 @@ def get_on_account_details(balance, active_rate):
     """
     if balance < 10500.0:
         return balance, 0.0, False
-        
+
     if balance < 50000.0:
         vadesiz = 10000.0
-        rate = 0.41 if active_rate == 0.41 else 0.45
     elif balance < 100000.0:
         vadesiz = 12500.0
-        rate = 0.41 if active_rate == 0.41 else 0.45
     elif balance < 250000.0:
         vadesiz = 25000.0
-        rate = 0.41 if active_rate == 0.41 else 0.45
     elif balance < 500000.0:
         vadesiz = 50000.0
-        rate = 0.41 if active_rate == 0.41 else 0.45
     elif balance < 750000.0:
         vadesiz = 90000.0
-        rate = 0.41 if active_rate == 0.41 else 0.45
     elif balance < 1000000.0:
         vadesiz = 140000.0
-        rate = 0.41 if active_rate == 0.41 else 0.45
     elif balance < 1250000.0:
         vadesiz = 165000.0
-        rate = 0.40 if active_rate == 0.41 else 0.45
     else:
         vadesiz = 175000.0
-        rate = 0.40 if active_rate == 0.41 else 0.45
-        
+
+    rate = float(active_rate)
+    if balance >= 1000000.0 and abs(rate - 0.41) < 1e-6:
+        rate = 0.40
+
     return vadesiz, rate, True
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -776,7 +772,7 @@ def _raw_run_simulation(until_date=None):
         if curr in tx_by_date:
             for tx in tx_by_date[curr]:
                 t_range = tx.get('time_range', '05:00 - 18:15')
-                if t_range == '18:15 - 05:00':
+                if t_range in ('18:15 - 05:00', '18:15 - 23:59'):
                     night_txs.append(tx)
                 else:
                     day_txs.append(tx)
@@ -2185,6 +2181,32 @@ if "_nav_target" in st.session_state:
 if st.session_state.get("menu_selection") not in menu_options:
     st.session_state["menu_selection"] = "🏠 Özet"
 
+_sb_client_global = SupabaseClient(SUPABASE_URL, SUPABASE_KEY) if is_using_supabase() else None
+_fee_store_global = FeeStore(is_using_supabase(), _sb_client_global, DB_PATH)
+_sync_meta = {}
+try:
+    if _fee_store_global.ensure()[0]:
+        _sync_meta = _fee_store_global.get_sync_meta()
+except Exception:
+    _sync_meta = {}
+
+_sync_stmt_str = _sync_meta.get("statement_date") or ""
+_sync_upd_str = _sync_meta.get("updated_at") or ""
+_sync_sidebar_html = ""
+if _sync_stmt_str or _sync_upd_str:
+    _s_lines = []
+    if _sync_stmt_str:
+        _s_lines.append(f"<div>🏦 <b style='color:#E2E8F0;'>Hesap Özeti:</b> {_sync_stmt_str}</div>")
+    if _sync_upd_str:
+        _s_lines.append(f"<div>🕒 <b style='color:#E2E8F0;'>Güncelleme:</b> {_sync_upd_str}</div>")
+    _sync_sidebar_html = (
+        "<div style='margin-top:8px; padding:6px 8px; border-radius:8px; "
+        "background:rgba(59,130,246,0.08); border:1px solid rgba(59,130,246,0.22); "
+        "font-size:0.70rem; color:#94A3B8; line-height:1.5; text-align:left;'>"
+        + "".join(_s_lines)
+        + "</div>"
+    )
+
 _db_pill_html = (
     "<span style='display:inline-block; margin-top:6px; padding:3px 10px; border-radius:999px; font-size:0.72rem; font-weight:700; background:rgba(16,185,129,0.12); color:#10B981; border:1px solid rgba(16,185,129,0.28);'>🟢 Bulut (Supabase)</span>"
     if is_using_supabase()
@@ -2197,6 +2219,7 @@ st.sidebar.markdown(
         <h2 style='margin-bottom: 2px; color: #3B82F6;'>🧭 ODTÜ Oryantiring</h2>
         <div style='font-size: 0.78rem; color: #94A3B8; font-weight: 600; letter-spacing: 1px; text-transform: uppercase;'>Mali Yönetim</div>
         {_db_pill_html}
+        {_sync_sidebar_html}
     </div>
     """,
     unsafe_allow_html=True,
@@ -2231,29 +2254,41 @@ else:
 if menu_selection == "🏠 Özet":
     debt_totals = get_pending_debts_totals()
     total_payable = debt_totals['Verilecek']
-    total_receivable = debt_totals['Alınacak']
+    total_receivable_manual = debt_totals['Alınacak']
 
-    _sb_client_dash = SupabaseClient(SUPABASE_URL, SUPABASE_KEY) if is_using_supabase() else None
-    _fee_store_dash = FeeStore(is_using_supabase(), _sb_client_dash, DB_PATH)
     pending_fees_total = 0.0
     try:
-        _ok_fees, _ = _fee_store_dash.ensure()
-        if _ok_fees:
-            pending_fees_total = _fee_store_dash.get_pending_fees_total() if hasattr(_fee_store_dash, "get_pending_fees_total") else 0.0
+        if _fee_store_global.ensure()[0]:
+            pending_fees_total = _fee_store_global.get_pending_fees_total() if hasattr(_fee_store_global, "get_pending_fees_total") else 0.0
     except Exception:
         pending_fees_total = 0.0
+    total_receivable = total_receivable_manual + pending_fees_total
 
     # 1. Centered Header Display (Main Vault)
     _extra_notes = []
     if accumulated_interest > 0:
         _extra_notes.append(f"⏳ Hesaba Geçecek Birikmiş Net Faiz: +{accumulated_interest:,.2f} TL")
     if pending_fees_total > 0:
-        _extra_notes.append(f"💳 Bekleyen Sporcu Tahsilatı: {pending_fees_total:,.2f} TL")
+        _extra_notes.append(f"💳 Bekleyen Ücret/Kademe Tahsilatı: {pending_fees_total:,.2f} TL")
     _notes_html = (
         "<div style='font-size: 0.78rem; color: #8B5CF6; font-weight: 600; margin-top: 6px; text-align: center;'>"
         + " &nbsp;|&nbsp; ".join(_extra_notes)
         + "</div>"
         if _extra_notes
+        else ""
+    )
+    _sync_badge_parts = []
+    if _sync_stmt_str:
+        _sync_badge_parts.append(f"🏦 Son Hesap Özeti: <b>{_sync_stmt_str}</b>")
+    if _sync_upd_str:
+        _sync_badge_parts.append(f"🕒 Güncelleme: <b>{_sync_upd_str}</b>")
+    _sync_dash_html = (
+        "<div style='margin-top:8px; text-align:center;'>"
+        "<span style='display:inline-block; padding:4px 12px; border-radius:999px; font-size:0.74rem; "
+        "background:rgba(59,130,246,0.10); color:#93C5FD; border:1px solid rgba(59,130,246,0.28);'>"
+        + " &nbsp;·&nbsp; ".join(_sync_badge_parts)
+        + "</span></div>"
+        if _sync_badge_parts
         else ""
     )
 
@@ -2268,6 +2303,7 @@ if menu_selection == "🏠 Özet":
             🧭 GÜNCEL KASA DENGESİ VE BORÇLAR
         </div>
         {_notes_html}
+        {_sync_dash_html}
     </div>
     """, unsafe_allow_html=True)
 
@@ -2945,9 +2981,20 @@ elif menu_selection == "💸 İşlemler":
 
 
 elif menu_selection == "🤝 Borç & Alacak":
+    categories = get_categories()
     all_debts = get_debts()
     pending_debts = [d for d in all_debts if d['status'] == 'Bekliyor']
     paid_debts = [d for d in all_debts if d['status'] == 'Ödendi']
+
+    fee_debts_all = []
+    try:
+        if _fee_store_global.ensure()[0]:
+            fee_debts_all = _fee_store_global.get_fee_assignments_as_debts(categories=categories, only_pending=False)
+    except Exception:
+        fee_debts_all = []
+    pending_fee_debts = [d for d in fee_debts_all if d['status'] == 'Bekliyor']
+    paid_fee_debts = [d for d in fee_debts_all if d['status'] == 'Ödendi']
+
     edit_debt_id = st.session_state.get('edit_debt_id')
     show_debt_form = st.session_state.get('show_new_debt_form', False) or bool(edit_debt_id)
 
@@ -2988,7 +3035,9 @@ elif menu_selection == "🤝 Borç & Alacak":
 
     debt_totals = get_pending_debts_totals()
     total_payable = debt_totals['Verilecek']
-    total_receivable = debt_totals['Alınacak']
+    total_receivable_manual = debt_totals['Alınacak']
+    total_receivable_fees = sum(float(d['amount']) for d in pending_fee_debts)
+    total_receivable = total_receivable_manual + total_receivable_fees
 
     col_tot1, col_tot2 = st.columns(2)
     with col_tot1:
@@ -3001,17 +3050,21 @@ elif menu_selection == "🤝 Borç & Alacak":
         </div>
         """, unsafe_allow_html=True)
     with col_tot2:
+        _rec_sub = (
+            f"Manuel: {total_receivable_manual:,.2f} TL &nbsp;|&nbsp; Ücret/Kademe Atamaları: {total_receivable_fees:,.2f} TL"
+            if total_receivable_fees > 0
+            else "Kasamıza Gelecek Toplam Tutar"
+        )
         st.markdown(f"""
         <div class="metric-card" style="text-align: center;">
             <span class="debt-summary-marker"></span>
             <div class="metric-title">🟢 Toplam Alınacak Borçlar</div>
             <div class="metric-value" style="color: #10B981;">{total_receivable:,.2f} TL</div>
-            <div class="metric-sub">Kasamıza Gelecek Toplam Tutar</div>
+            <div class="metric-sub">{_rec_sub}</div>
         </div>
         """, unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
-    categories = get_categories()
 
     if show_debt_form:
         edit_debt = next((d for d in all_debts if d['id'] == edit_debt_id), None) if edit_debt_id else None
@@ -3112,7 +3165,7 @@ elif menu_selection == "🤝 Borç & Alacak":
                     st.rerun()
         st.markdown("---")
 
-    if not all_debts:
+    if not all_debts and not fee_debts_all:
         st.info("Kayıtlı herhangi bir borç bulunamadı. Sağ üstteki **➕ Yeni Borç/Alacak Ekle** butonuna basarak ekleyebilirsiniz.")
     else:
         if st.session_state.get('confirm_delete_debt_id'):
@@ -3136,91 +3189,187 @@ elif menu_selection == "🤝 Borç & Alacak":
             else:
                 st.session_state.confirm_delete_debt_id = None
 
+        total_pending_cnt = len(pending_debts) + len(pending_fee_debts)
+        total_paid_cnt = len(paid_debts) + len(paid_fee_debts)
         tab_pending, tab_paid, tab_ledger = st.tabs([
-            f"⏳ Bekleyenler ({len(pending_debts)})",
-            f"✅ Ödenenler ({len(paid_debts)})",
+            f"⏳ Bekleyenler ({total_pending_cnt})",
+            f"✅ Ödenenler ({total_paid_cnt})",
             "👤 Kişi Bazlı Özet",
         ])
 
         with tab_pending:
-            if not pending_debts:
+            if total_pending_cnt == 0:
                 st.success("Bekleyen borcunuz bulunmuyor! Her şey dengede.")
             else:
-                for d in pending_debts:
-                    type_lbl = "🔴 Verilecek" if d['type'] == 'Verilecek' else "🟢 Alınacak"
-                    vade_lbl = f" | 📅 Vade: {d['due_date']}" if d['due_date'] else " | 📅 Vade: Belirsiz"
-                    badge_html = get_debt_badge_html(d['due_date'])
-                    if d['category_name']:
-                        st.markdown(f"""
-                        <style>
-                        div[data-testid="stExpander"]:has(#debt-id-{d['id']}) > details > summary em {{
-                            background-color: {d['category_color']}15 !important;
-                            color: {d['category_color']} !important;
-                            border: 1px solid {d['category_color']}30 !important;
-                            font-style: normal !important;
-                            padding: 2px 8px !important;
-                            border-radius: 8px !important;
-                            font-size: 0.72rem !important;
-                            font-weight: 600 !important;
-                            display: inline-flex !important;
-                            align-items: center !important;
-                            gap: 4px !important;
-                            white-space: nowrap !important;
-                            margin-right: 6px !important;
-                        }}
-                        </style>
-                        """, unsafe_allow_html=True)
-                        cat_prefix = f"_{d['category_emoji']} {d['category_name']}_ · "
-                    else:
-                        cat_prefix = ""
+                pf_c1, pf_c2 = st.columns([2, 2])
+                debt_src_filter = pf_c1.radio(
+                    "Kaynak",
+                    ["Tümü", "🤝 Manuel Borçlar", "💳 Ücret / Kademe Atamaları"],
+                    horizontal=True,
+                    key="pending_debt_src_filter",
+                    label_visibility="collapsed",
+                )
+                debt_search = pf_c2.text_input(
+                    "Ara",
+                    placeholder="🔍 Sporcu veya kalem ara...",
+                    key="pending_debt_search",
+                    label_visibility="collapsed",
+                ).strip().casefold()
 
-                    with st.expander(f"{cat_prefix}{d['name']}  —  {d['amount']:,.2f} TL  {type_lbl.split()[0]}", expanded=False):
-                        st.markdown(f'<div id="debt-id-{d["id"]}"></div>', unsafe_allow_html=True)
-                        st.markdown(f"<div style='font-size: 0.82rem; color: #94A3B8; margin-bottom: 10px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px;'><span>{type_lbl}{vade_lbl}</span>{badge_html}</div>", unsafe_allow_html=True)
-                        c_paid, c_edit, c_del = st.columns(3)
-                        with c_paid:
-                            if st.button("✔️ Ödendi", key=f"pay_debt_{d['id']}", use_container_width=True):
-                                if not d['category_id']:
-                                    st.toast("⚠️ Önce bir kategori seçmelisiniz! (✏️ Düzenle butonunu kullanın)", icon="⚠️")
-                                else:
-                                    update_debt_status(d['id'], "Ödendi")
-                                    st.toast("Borç ödendi olarak güncellendi.", icon="✅")
+                show_manual = debt_src_filter in ("Tümü", "🤝 Manuel Borçlar")
+                show_fees = debt_src_filter in ("Tümü", "💳 Ücret / Kademe Atamaları")
+
+                shown_manual = [
+                    d for d in pending_debts
+                    if show_manual and (
+                        not debt_search
+                        or debt_search in (d.get("name") or "").casefold()
+                        or debt_search in (d.get("category_name") or "").casefold()
+                    )
+                ]
+                shown_fees = [
+                    d for d in pending_fee_debts
+                    if show_fees and (
+                        not debt_search
+                        or debt_search in (d.get("name") or "").casefold()
+                        or debt_search in (d.get("category_name") or "").casefold()
+                        or debt_search in (d.get("fee_name") or "").casefold()
+                    )
+                ]
+
+                if not shown_manual and not shown_fees:
+                    st.info("Filtreye uyan bekleyen kayıt bulunamadı.")
+
+                if shown_manual:
+                    if shown_fees:
+                        st.markdown(f"##### 🤝 Manuel Borç & Alacaklar ({len(shown_manual)})")
+                    for d in shown_manual:
+                        type_lbl = "🔴 Verilecek" if d['type'] == 'Verilecek' else "🟢 Alınacak"
+                        vade_lbl = f" | 📅 Vade: {d['due_date']}" if d['due_date'] else " | 📅 Vade: Belirsiz"
+                        badge_html = get_debt_badge_html(d['due_date'])
+                        if d['category_name']:
+                            st.markdown(f"""
+                            <style>
+                            div[data-testid="stExpander"]:has(#debt-id-{d['id']}) > details > summary em {{
+                                background-color: {d['category_color']}15 !important;
+                                color: {d['category_color']} !important;
+                                border: 1px solid {d['category_color']}30 !important;
+                                font-style: normal !important;
+                                padding: 2px 8px !important;
+                                border-radius: 8px !important;
+                                font-size: 0.72rem !important;
+                                font-weight: 600 !important;
+                                display: inline-flex !important;
+                                align-items: center !important;
+                                gap: 4px !important;
+                                white-space: nowrap !important;
+                                margin-right: 6px !important;
+                            }}
+                            </style>
+                            """, unsafe_allow_html=True)
+                            cat_prefix = f"_{d['category_emoji']} {d['category_name']}_ · "
+                        else:
+                            cat_prefix = ""
+
+                        with st.expander(f"{cat_prefix}{d['name']}  —  {d['amount']:,.2f} TL  {type_lbl.split()[0]}", expanded=False):
+                            st.markdown(f'<div id="debt-id-{d["id"]}"></div>', unsafe_allow_html=True)
+                            st.markdown(f"<div style='font-size: 0.82rem; color: #94A3B8; margin-bottom: 10px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px;'><span>{type_lbl}{vade_lbl}</span>{badge_html}</div>", unsafe_allow_html=True)
+                            c_paid, c_edit, c_del = st.columns(3)
+                            with c_paid:
+                                if st.button("✔️ Ödendi", key=f"pay_debt_{d['id']}", use_container_width=True):
+                                    if not d['category_id']:
+                                        st.toast("⚠️ Önce bir kategori seçmelisiniz! (✏️ Düzenle butonunu kullanın)", icon="⚠️")
+                                    else:
+                                        update_debt_status(d['id'], "Ödendi")
+                                        st.toast("Borç ödendi olarak güncellendi.", icon="✅")
+                                        st.rerun()
+                            with c_edit:
+                                if st.button("✏️ Düzenle", key=f"edit_debt_btn_{d['id']}", use_container_width=True):
+                                    st.session_state.edit_debt_id = d['id']
                                     st.rerun()
-                        with c_edit:
-                            if st.button("✏️ Düzenle", key=f"edit_debt_btn_{d['id']}", use_container_width=True):
-                                st.session_state.edit_debt_id = d['id']
-                                st.rerun()
-                        with c_del:
-                            if st.button("🗑️ Sil", key=f"del_debt_{d['id']}", use_container_width=True):
-                                st.session_state.confirm_delete_debt_id = d['id']
-                                st.rerun()
+                            with c_del:
+                                if st.button("🗑️ Sil", key=f"del_debt_{d['id']}", use_container_width=True):
+                                    st.session_state.confirm_delete_debt_id = d['id']
+                                    st.rerun()
+
+                if shown_fees:
+                    if shown_manual:
+                        st.markdown("---")
+                    st.markdown(f"##### 💳 Ödenmemiş Ücret & Kademe Atamaları ({len(shown_fees)})")
+                    st.caption("Kademe & Ödemeler sayfasında bir ücret kalemine atanan ve henüz ödemeyen sporcular burada otomatik görünür.")
+                    for fd in shown_fees:
+                        with st.expander(f"💳 {fd['category_emoji']} {fd['category_name']} · {fd['name']}  —  {fd['amount']:,.2f} TL  🟢", expanded=False):
+                            st.markdown(
+                                f"<div style='font-size: 0.82rem; color: #94A3B8; margin-bottom: 10px;'>"
+                                f"🟢 Alınacak (Ücret Ataması) &nbsp;|&nbsp; Kalem: <b>{fd['fee_name']}</b>"
+                                + (f" &nbsp;|&nbsp; Tarife: <b>{fd['tariff_name']}</b>" if fd.get('tariff_name') else "")
+                                + "</div>",
+                                unsafe_allow_html=True,
+                            )
+                            fc1, fc2 = st.columns(2)
+                            with fc1:
+                                if st.button("✔️ Ödendi İşaretle", key=f"pay_fee_asg_{fd['assignment_id']}", type="primary", use_container_width=True):
+                                    _fee_store_global.mark_paid(
+                                        fd["assignment_row"],
+                                        fd["fee_item"],
+                                        fd["name"],
+                                        date_str=today_date.strftime("%Y-%m-%d"),
+                                    )
+                                    invalidate_cache()
+                                    st.toast(f"✅ {fd['name']} ({fd['fee_name']}) ödendi işaretlendi!")
+                                    st.rerun()
+                            with fc2:
+                                if st.button("🏕️ Ödeme Takibine Git", key=f"goto_fee_asg_{fd['assignment_id']}", use_container_width=True):
+                                    st.session_state["_nav_target"] = "🏕️ Kademe & Ödemeler"
+                                    st.rerun()
 
         with tab_paid:
-            if not paid_debts:
+            if total_paid_cnt == 0:
                 st.info("Ödenmiş borç geçmişi bulunmuyor.")
             else:
-                for d in paid_debts:
-                    type_lbl = "Verilecek" if d['type'] == 'Verilecek' else "Alınacak"
-                    cat_prefix = f"_{d['category_emoji']} {d['category_name']}_ · " if d['category_name'] else ""
-                    with st.expander(f"✅ {cat_prefix}{d['name']}  —  {d['amount']:,.2f} TL  ({type_lbl})", expanded=False):
-                        st.markdown(f'<div id="debt-id-{d["id"]}"></div>', unsafe_allow_html=True)
-                        c_unpay, c_edit, c_del = st.columns(3)
-                        with c_unpay:
-                            if st.button("⏪ Geri Al", key=f"unpay_debt_{d['id']}", use_container_width=True):
-                                update_debt_status(d['id'], "Bekliyor")
-                                st.toast("Borç tekrar bekliyor statüsüne alındı.", icon="⏪")
-                                st.rerun()
-                        with c_edit:
-                            if st.button("✏️ Düzenle", key=f"edit_paid_debt_btn_{d['id']}", use_container_width=True):
-                                st.session_state.edit_debt_id = d['id']
-                                st.rerun()
-                        with c_del:
-                            if st.button("🗑️ Sil", key=f"del_paid_debt_{d['id']}", use_container_width=True):
-                                st.session_state.confirm_delete_debt_id = d['id']
-                                st.rerun()
+                if paid_debts:
+                    st.markdown(f"##### 🤝 Ödenen Manuel Borçlar ({len(paid_debts)})")
+                    for d in paid_debts:
+                        type_lbl = "Verilecek" if d['type'] == 'Verilecek' else "Alınacak"
+                        cat_prefix = f"_{d['category_emoji']} {d['category_name']}_ · " if d['category_name'] else ""
+                        with st.expander(f"✅ {cat_prefix}{d['name']}  —  {d['amount']:,.2f} TL  ({type_lbl})", expanded=False):
+                            st.markdown(f'<div id="debt-id-{d["id"]}"></div>', unsafe_allow_html=True)
+                            c_unpay, c_edit, c_del = st.columns(3)
+                            with c_unpay:
+                                if st.button("⏪ Geri Al", key=f"unpay_debt_{d['id']}", use_container_width=True):
+                                    update_debt_status(d['id'], "Bekliyor")
+                                    st.toast("Borç tekrar bekliyor statüsüne alındı.", icon="⏪")
+                                    st.rerun()
+                            with c_edit:
+                                if st.button("✏️ Düzenle", key=f"edit_paid_debt_btn_{d['id']}", use_container_width=True):
+                                    st.session_state.edit_debt_id = d['id']
+                                    st.rerun()
+                            with c_del:
+                                if st.button("🗑️ Sil", key=f"del_paid_debt_{d['id']}", use_container_width=True):
+                                    st.session_state.confirm_delete_debt_id = d['id']
+                                    st.rerun()
+                if paid_fee_debts:
+                    if paid_debts:
+                        st.markdown("---")
+                    with st.expander(f"💳 Ödenen Ücret & Kademe Atamaları ({len(paid_fee_debts)})", expanded=False):
+                        df_pf = pd.DataFrame([
+                            {
+                                "Sporcu": x["name"],
+                                "Kalem": x["category_name"],
+                                "Tutar (TL)": x["amount"],
+                                "Ödeme Tarihi": x.get("paid_date") or "-",
+                            }
+                            for x in paid_fee_debts
+                        ])
+                        st.dataframe(
+                            df_pf,
+                            column_config={"Tutar (TL)": st.column_config.NumberColumn(format="%.2f TL")},
+                            hide_index=True,
+                            use_container_width=True,
+                        )
 
         with tab_ledger:
-            render_member_ledger(all_debts)
+            render_member_ledger(all_debts + fee_debts_all)
 
 
 elif menu_selection == "⚙️ Ayarlar & Raporlar":
@@ -3258,12 +3407,13 @@ elif menu_selection == "⚙️ Ayarlar & Raporlar":
         if show_rate_form:
             with st.form("new_rate_log_form", clear_on_submit=True):
                 log_date = st.date_input("Geçerlilik Başlangıç Tarihi", today_date, max_value=today_date)
-                log_rate = st.selectbox("Yıllık Faiz Oranı", [0.41, 0.45], format_func=lambda x: f"%{int(x*100)}")
+                log_rate_pct = st.number_input("Yıllık Faiz Oranı (%)", min_value=0.0, max_value=100.0, value=37.0, step=0.5, format="%.2f")
                 if st.form_submit_button("✅ Faiz Değişikliğini Kaydet", type="primary"):
                     date_str = log_date.strftime('%Y-%m-%d')
+                    log_rate = round(float(log_rate_pct) / 100.0, 5)
                     add_or_update_rate_log(date_str, log_rate)
                     st.session_state['show_new_rate_form'] = False
-                    st.toast(f"{date_str} itibarıyla faiz oranı %{int(log_rate*100)} kaydedildi!", icon="✅")
+                    st.toast(f"{date_str} itibarıyla faiz oranı %{log_rate_pct:g} kaydedildi!", icon="✅")
                     st.rerun()
             st.markdown("---")
 
@@ -3272,11 +3422,12 @@ elif menu_selection == "⚙️ Ayarlar & Raporlar":
         else:
             for l in logs:
                 col_info, col_action = st.columns([6, 1])
+                _rate_lbl = f"{float(l['rate'])*100:.2f}".rstrip("0").rstrip(".")
                 with col_info:
                     st.markdown(f"""
                     <div style="padding: 10px 14px; border: 1px solid rgba(148,163,184,0.25); border-radius: 12px; margin-bottom: 8px;">
                         <strong>📅 Başlangıç Tarihi:</strong> {l['date']} &nbsp;|&nbsp;
-                        <strong>📈 Faiz Oranı (Yıllık):</strong> %{int(l['rate']*100)}
+                        <strong>📈 Faiz Oranı (Yıllık):</strong> %{_rate_lbl}
                     </div>
                     """, unsafe_allow_html=True)
                 with col_action:
@@ -3362,6 +3513,18 @@ elif menu_selection == "⚙️ Ayarlar & Raporlar":
                     st.toast(f"Supabase Aktif: {lat}ms", icon="🟢")
                 else:
                     st.toast(f"{msg}", icon="🔴")
+
+        with st.expander("🏦 Son Hesap Özeti & Güncelleme Tarihi", expanded=False):
+            with st.form("sync_meta_edit_form"):
+                sm_c1, sm_c2 = st.columns(2)
+                in_stmt = sm_c1.text_input("Hesap Özeti Tarihi / Saati", value=_sync_stmt_str or datetime.now().strftime("%d.%m.%Y %H:%M"))
+                in_upd = sm_c2.text_input("Uygulama Güncelleme Tarihi / Saati", value=_sync_upd_str or datetime.now().strftime("%d.%m.%Y %H:%M"))
+                if st.form_submit_button("💾 Güncelleme Tarihini Kaydet", type="primary"):
+                    if _fee_store_global.ensure()[0]:
+                        _fee_store_global.set_sync_meta(in_stmt, in_upd, source=_sync_meta.get("source") or "Manuel")
+                        invalidate_cache()
+                        st.toast("✅ Hesap özeti güncelleme tarihi kaydedildi!")
+                        st.rerun()
 
         st.markdown("---")
         try:
