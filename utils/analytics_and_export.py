@@ -218,7 +218,7 @@ def _render_donut_and_spendee_list(rows: list[dict], tx_type: str, period_label:
                 f'align-items: center; justify-content: center; background: {color_hex}20; '
                 f'border: 1px solid {color_hex}40; font-size: 1.05rem; flex-shrink: 0;">{emoji_esc}</span>'
                 f'<div style="min-width: 0;">'
-                f'<div style="font-weight: 700; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{cat_esc}</div>'
+                f'<div style="font-weight: 700; font-size: 0.90rem; white-space: normal; word-break: break-word; line-height: 1.25;">{cat_esc}</div>'
                 f'<div style="font-size: 0.74rem; color: #64748B;">{tx_cnt} işlem</div>'
                 f'</div>'
                 f'</div>'
@@ -282,7 +282,7 @@ def render_category_analytics(transactions: list[dict], categories: list[dict]) 
 
     st.markdown(
         f"""
-        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 10px 0 16px 0;">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0 16px 0;">
             <div style="padding: 12px 14px; border-radius: 14px; background: rgba(239, 68, 68, 0.07); border: 1px solid rgba(239, 68, 68, 0.2);">
                 <div style="font-size: 0.74rem; color: #64748B; font-weight: 600;">💸 Dönem Gideri ({selected_period})</div>
                 <div style="font-size: 1.1rem; font-weight: 800; color: #EF4444; margin-top: 2px;">{format_tr_currency(total_expense)}</div>
@@ -836,7 +836,7 @@ def render_export_and_reports(
                     Net Varlık: {format_tr_currency(net_worth)}
                 </div>
             </div>
-            <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px;">
                 <div style="padding: 10px 12px; border-radius: 12px; background: rgba(148, 163, 184, 0.08);">
                     <div style="font-size: 0.72rem; color: #64748B;">Güncel Kasa</div>
                     <div style="font-size: 0.98rem; font-weight: 800; margin-top: 2px;">{format_tr_currency(current_vault)}</div>

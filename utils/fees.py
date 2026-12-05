@@ -758,71 +758,66 @@ def _fee_price_summary(f: dict) -> str:
 
 
 # =====================================================================
-# KADEME YÖNETİMİ VE MATRİS BİLANÇOSU
+# KADEME YÖNETİMİ VE MATRİS BİLANÇOSU (MODÜLER — KADEME BAZLI İZOLASYON)
 # =====================================================================
-def render_kademeler_section(store: FeeStore, categories: list[dict], invalidate_cb, transactions: list[dict] = None):
+def render_new_kademe_creator(store: FeeStore, key_prefix: str = "new_k"):
+    """Yeni kademe (3. / 4. Kademe vb.) oluşturma formu."""
     members = store.members()
     mem_map = {m["id"]: m["name"] for m in members}
-    kademeler = store.kademeler()
     fee_items = store.fee_items()
+    kademeler = store.kademeler()
 
-    kh1, kh2 = st.columns([3, 1])
-    kh1.markdown(f"#### 🏕️ Kademeler & Kafile Listeleri ({len(kademeler)})")
-    show_new_k = st.session_state.get("show_new_kademe_form", False)
-    if kh2.button(
-        "✖️ Kapat" if show_new_k else "➕ Yeni Kademe Ekle",
-        key="toggle_new_kademe_btn",
-        type="secondary" if show_new_k else "primary",
-        use_container_width=True,
-    ):
-        st.session_state["show_new_kademe_form"] = not show_new_k
-        _rerun_fragment()
-
-    if st.session_state.get("show_new_kademe_form", False):
-        with st.form("new_kademe_form", clear_on_submit=True):
-            k_name = st.text_input("Kademe / Etkinlik Adı", placeholder="Örn: 1. Kademe (Tokat), 2. Kademe (Antalya)")
-            copy_opts = {0: "Elle sporcu seçeceğim"}
-            for f in fee_items:
-                asg_cnt = len(store.assignments(f["id"]))
-                if asg_cnt:
-                    copy_opts[f["id"]] = f"📋 '{f['name']}' kalemindeki sporcuları kopyala ({asg_cnt} sporcu)"
-            copy_from = st.selectbox("Hızlı Kafile Kopyala (İsteğe Bağlı)", list(copy_opts.keys()), format_func=lambda k: copy_opts[k])
-            chosen_m = st.multiselect(
-                "Kademeye Gelen Sporcular",
-                list(mem_map.keys()),
-                format_func=lambda i: mem_map[i],
-            )
-            if st.form_submit_button("✅ Kademeyi Oluştur", type="primary"):
-                if not k_name.strip():
-                    st.error("Kademe adı boş olamaz.")
-                else:
-                    if copy_from and not chosen_m:
-                        m_ids = [a["member_id"] for a in store.assignments(copy_from)]
+    with st.form(f"{key_prefix}_form", clear_on_submit=True):
+        k_name = st.text_input("Kademe / Etkinlik Adı", placeholder="Örn: 3. Kademe (Antalya), 4. Kademe (İzmir)")
+        copy_opts = {0: "Elle sporcu seçeceğim"}
+        for k in kademeler:
+            if k.get("member_ids"):
+                copy_opts[-int(k["id"])] = f"🏕️ '{k['name']}' kafilesini kopyala ({len(k['member_ids'])} sporcu)"
+        for f in fee_items:
+            asg_cnt = len(store.assignments(f["id"]))
+            if asg_cnt:
+                copy_opts[int(f["id"])] = f"📋 '{f['name']}' kalemindeki sporcuları kopyala ({asg_cnt} sporcu)"
+        copy_from = st.selectbox("Hızlı Kafile Kopyala (İsteğe Bağlı)", list(copy_opts.keys()), format_func=lambda k: copy_opts[k])
+        chosen_m = st.multiselect(
+            "Kademeye Gelen Sporcular",
+            list(mem_map.keys()),
+            format_func=lambda i: mem_map[i],
+        )
+        if st.form_submit_button("✅ Kademeyi Oluştur", type="primary"):
+            if not k_name.strip():
+                st.error("Kademe adı boş olamaz.")
+            else:
+                if copy_from and not chosen_m:
+                    if copy_from < 0:
+                        src_k = next((x for x in kademeler if x["id"] == abs(copy_from)), None)
+                        m_ids = list(src_k["member_ids"]) if src_k else []
                     else:
-                        m_ids = chosen_m
-                    store.add_kademe(k_name.strip(), m_ids)
-                    st.session_state["show_new_kademe_form"] = False
-                    st.toast(f"✅ '{k_name.strip()}' oluşturuldu ({len(m_ids)} sporcu).")
-                    _rerun_fragment()
+                        m_ids = [a["member_id"] for a in store.assignments(copy_from)]
+                else:
+                    m_ids = chosen_m
+                new_kid = store.add_kademe(k_name.strip(), m_ids)
+                st.session_state["show_new_kademe_form"] = False
+                st.session_state["active_kademe_id"] = new_kid
+                st.toast(f"✅ '{k_name.strip()}' oluşturuldu ({len(m_ids)} sporcu).")
+                st.rerun()
 
-    if not kademeler:
-        st.info("Henüz kademe oluşturulmadı. Sağ üstteki **➕ Yeni Kademe Ekle** butonuyla bu yılki 4 kademenizi oluşturabilirsiniz.")
-        return
 
-    k_map = {k["id"]: k for k in kademeler}
-    sel_kid = st.selectbox(
-        "İncelenecek Kademe",
-        list(k_map.keys()),
-        format_func=lambda kid: f"🏕️ {k_map[kid]['name']} ({len(k_map[kid]['member_ids'])} sporcu)",
-        key="selected_kademe_view",
-    )
-    kademe = k_map[sel_kid]
-    k_member_ids = set(kademe["member_ids"])
-
-    # Bu kademeye bağlı ücret kalemleri
+def render_single_kademe_matrix(
+    store: FeeStore,
+    kademe: dict,
+    categories: list[dict],
+    invalidate_cb,
+    stage_exp_realized: float = 0.0,
+    stage_exp_pending: float = 0.0,
+    show_header_metrics: bool = True,
+):
+    """Tek bir kademeye ait kafile matrisi, bütçe özeti ve hızlı yönetim araçları."""
+    members = store.members()
+    mem_map = {m["id"]: m["name"] for m in members}
+    fee_items = store.fee_items()
+    sel_kid = kademe["id"]
     linked_fees = [f for f in fee_items if f.get("kademe_id") == sel_kid]
 
-    # Kademe özeti metrikleri ve matris tablosu
     total_expected = 0.0
     total_collected = 0.0
     matrix_rows = []
@@ -844,28 +839,23 @@ def render_kademeler_section(store: FeeStore, categories: list[dict], invalidate
                     row_data[f["name"]] = f"✅ {_fmt_tl(amt)}"
                 else:
                     row_data[f["name"]] = f"⏳ {_fmt_tl(amt)}"
-        row_data["Toplam Tutar"] = m_exp
+        row_data["Toplam"] = m_exp
         row_data["Ödenen"] = m_paid
-        row_data["Kalan Borç"] = m_exp - m_paid
+        row_data["Kalan"] = m_exp - m_paid
         total_expected += m_exp
         total_collected += m_paid
         matrix_rows.append(row_data)
 
-    # Ayrıca genel işlemlerde (transactions) bu kademenin adı geçen giderler varsa hesapla
-    kademe_expense = 0.0
-    if transactions:
-        k_tag = kademe["name"].lower()
-        for tx in transactions:
-            if tx.get("type") == "Gider" and k_tag in (tx.get("description") or "").lower():
-                kademe_expense += float(tx.get("amount", 0.0))
+    if show_header_metrics:
+        mc1, mc2, mc3, mc4 = st.columns(4)
+        mc1.metric("👥 Kafile", f"{len(kademe['member_ids'])} sporcu", delta=f"{len(linked_fees)} kalem", delta_color="off")
+        mc2.metric("💰 Toplanan", _fmt_tl(total_collected), delta=f"Beklenen: {_fmt_tl(total_expected)}", delta_color="off")
+        mc3.metric("⏳ Kalan Alacak", _fmt_tl(max(0.0, total_expected - total_collected)))
+        tot_stg_exp = float(stage_exp_realized or 0.0) + float(stage_exp_pending or 0.0)
+        exp_sub = f"Ödenen: {_fmt_tl(stage_exp_realized)}" + (f" · Kalan: {_fmt_tl(stage_exp_pending)}" if stage_exp_pending > 0 else " · Tümü ödendi")
+        mc4.metric("💸 Kademe Gideri", _fmt_tl(tot_stg_exp), delta=exp_sub, delta_color="off")
 
-    mc1, mc2, mc3, mc4 = st.columns(4)
-    mc1.metric("Kafile Sporcu Sayısı", f"{len(kademe['member_ids'])} kişi")
-    mc2.metric("Bağlı Ücret Kalemi", f"{len(linked_fees)} kalem")
-    mc3.metric("Sporculardan Toplanan", _fmt_tl(total_collected), delta=f"Beklenen: {_fmt_tl(total_expected)}")
-    mc4.metric("Kalan Alacak", _fmt_tl(total_expected - total_collected))
-
-    # Planlanan Kademe Bütçesi & Tahmini Net (varsa)
+    # Kademe Bütçesi & Net Durum Kutusu (hem planlanan hem gerçekleşen kademeler için)
     k_meta = kademe.get("meta") or {}
     if k_meta.get("bus_budget") or k_meta.get("hotel_match_income"):
         otel_exp_inc = 0.0
@@ -878,10 +868,9 @@ def render_kademeler_section(store: FeeStore, categories: list[dict], invalidate
             elif "ulaşım" in fn_low or "ulasim" in fn_low or "otobüs" in fn_low:
                 bus_exp_inc += f_sum
         hotel_budget = otel_exp_inc if k_meta.get("hotel_match_income") else float(k_meta.get("hotel_budget") or 0.0)
-        hotel_paid = float(k_meta.get("hotel_paid") or 0.0)
+        hotel_paid = float(stage_exp_realized) if stage_exp_realized > 0 else float(k_meta.get("hotel_paid") or 0.0)
         hotel_rem = max(0.0, hotel_budget - hotel_paid)
         bus_budget = float(k_meta.get("bus_budget") or 0.0)
-        bus_paid = float(k_meta.get("bus_paid") or 0.0)
         total_budget_exp = hotel_budget + bus_budget
         est_net = total_expected - total_budget_exp
         bus_net = bus_exp_inc - bus_budget
@@ -889,26 +878,57 @@ def render_kademeler_section(store: FeeStore, categories: list[dict], invalidate
         net_col = "#10B981" if est_net >= 0 else "#EF4444"
         st.markdown(
             f"""
-            <div style="background:rgba(59,130,246,0.08); border:1px solid rgba(59,130,246,0.25); border-radius:14px; padding:14px 18px; margin:8px 0 12px 0;">
+            <div style="background:rgba(59,130,246,0.08); border:1px solid rgba(59,130,246,0.25); border-radius:14px; padding:14px 16px; margin:8px 0 12px 0;">
                 <div style="font-weight:800; font-size:0.92rem; margin-bottom:8px;">📊 Beklenen Kademe Bütçesi & Net Tahmin</div>
-                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; font-size:0.82rem;">
-                    <div>
-                        <div style="color:#94A3B8; font-size:0.72rem; text-transform:uppercase; font-weight:700;">Beklenen Gelir</div>
-                        <div style="font-weight:800; font-size:1.05rem; color:#10B981;">+{_fmt_tl(total_expected)}</div>
-                        <div style="color:#94A3B8; font-size:0.74rem;">Otel: {_fmt_tl(otel_exp_inc)} · Ulaşım: {_fmt_tl(bus_exp_inc)}</div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; font-size:0.82rem;">
+                    <div style="min-width:0;">
+                        <div style="color:#94A3B8; font-size:0.70rem; text-transform:uppercase; font-weight:700;">Beklenen Gelir</div>
+                        <div style="font-weight:800; font-size:1.02rem; color:#10B981;">+{_fmt_tl(total_expected)}</div>
+                        <div style="color:#94A3B8; font-size:0.73rem; line-height:1.35;">Otel: {_fmt_tl(otel_exp_inc)} · Ulaşım: {_fmt_tl(bus_exp_inc)}</div>
                     </div>
-                    <div>
-                        <div style="color:#94A3B8; font-size:0.72rem; text-transform:uppercase; font-weight:700;">Beklenen Gider</div>
-                        <div style="font-weight:800; font-size:1.05rem; color:#EF4444;">-{_fmt_tl(total_budget_exp)}</div>
-                        <div style="color:#94A3B8; font-size:0.74rem;">Otel: {_fmt_tl(hotel_budget)} ({_fmt_tl(hotel_paid)} ödendi, {_fmt_tl(hotel_rem)} kalan) · Otobüs: {_fmt_tl(bus_budget)}</div>
+                    <div style="min-width:0;">
+                        <div style="color:#94A3B8; font-size:0.70rem; text-transform:uppercase; font-weight:700;">Beklenen Gider</div>
+                        <div style="font-weight:800; font-size:1.02rem; color:#EF4444;">-{_fmt_tl(total_budget_exp)}</div>
+                        <div style="color:#94A3B8; font-size:0.73rem; line-height:1.35;">Otel: {_fmt_tl(hotel_budget)} ({_fmt_tl(hotel_paid)} ödendi, {_fmt_tl(hotel_rem)} kalan) · Otobüs: {_fmt_tl(bus_budget)}</div>
                     </div>
-                    <div>
-                        <div style="color:#94A3B8; font-size:0.72rem; text-transform:uppercase; font-weight:700;">Tahmini Net Durum</div>
-                        <div style="font-weight:800; font-size:1.05rem; color:{net_col};">{est_net:+,.2f} TL</div>
-                        <div style="color:#94A3B8; font-size:0.74rem;">Otel kârsız (0 TL) · Otobüs net: {bus_net:+,.0f} TL</div>
+                    <div style="min-width:0;">
+                        <div style="color:#94A3B8; font-size:0.70rem; text-transform:uppercase; font-weight:700;">Tahmini Net Durum</div>
+                        <div style="font-weight:800; font-size:1.02rem; color:{net_col};">{est_net:+,.2f} TL</div>
+                        <div style="color:#94A3B8; font-size:0.73rem; line-height:1.35;">Otel kârsız (0 TL) · Otobüs net: {bus_net:+,.0f} TL</div>
                     </div>
                 </div>
-                {f"<div style='font-size:0.74rem; color:#F59E0B; margin-top:8px;'>💡 Not: {drv_note}</div>" if drv_note else ""}
+                {f"<div style='font-size:0.74rem; color:#F59E0B; margin-top:8px; line-height:1.35;'>💡 Not: {drv_note}</div>" if drv_note else ""}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    elif stage_exp_realized > 0 or stage_exp_pending > 0:
+        tot_e = float(stage_exp_realized) + float(stage_exp_pending)
+        proj_net = total_expected - tot_e
+        real_net = total_collected - float(stage_exp_realized)
+        per_ath = abs(min(0.0, proj_net)) / max(1, len(kademe["member_ids"]))
+        net_col = "#10B981" if proj_net >= 0 else "#EF4444"
+        st.markdown(
+            f"""
+            <div style="background:rgba(16,185,129,0.06); border:1px solid rgba(16,185,129,0.22); border-radius:14px; padding:14px 16px; margin:8px 0 12px 0;">
+                <div style="font-weight:800; font-size:0.92rem; margin-bottom:8px;">⚖️ Kademe Mali Bilançosu</div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; font-size:0.82rem;">
+                    <div style="min-width:0;">
+                        <div style="color:#94A3B8; font-size:0.70rem; text-transform:uppercase; font-weight:700;">Sporcu Geliri</div>
+                        <div style="font-weight:800; font-size:1.02rem; color:#10B981;">+{_fmt_tl(total_collected)}</div>
+                        <div style="color:#94A3B8; font-size:0.73rem; line-height:1.35;">Tahsil edilen · +{_fmt_tl(max(0.0, total_expected - total_collected))} kalan</div>
+                    </div>
+                    <div style="min-width:0;">
+                        <div style="color:#94A3B8; font-size:0.70rem; text-transform:uppercase; font-weight:700;">Kademe Gideri</div>
+                        <div style="font-weight:800; font-size:1.02rem; color:#EF4444;">-{_fmt_tl(tot_e)}</div>
+                        <div style="color:#94A3B8; font-size:0.73rem; line-height:1.35;">Ödenen: {_fmt_tl(stage_exp_realized)} · Kalan: {_fmt_tl(stage_exp_pending)}</div>
+                    </div>
+                    <div style="min-width:0;">
+                        <div style="color:#94A3B8; font-size:0.70rem; text-transform:uppercase; font-weight:700;">Tahsilat Sonrası Net</div>
+                        <div style="font-weight:800; font-size:1.02rem; color:{net_col};">{proj_net:+,.2f} TL</div>
+                        <div style="color:#94A3B8; font-size:0.73rem; line-height:1.35;">Şu anki net: {real_net:+,.0f} TL · Kişi başı destek: {per_ath:,.0f} TL</div>
+                    </div>
+                </div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -936,12 +956,13 @@ def render_kademeler_section(store: FeeStore, categories: list[dict], invalidate
                 _rerun_fragment()
 
     with act_c2:
-        with st.popover("🔗 Ücret Kalemi Bağla", use_container_width=True):
-            st.caption("Mevcut bir ücret kalemini (örn. Otel veya Ulaşım) bu kademeye bağlayıp kafiledeki tüm sporculara tek tıkla atayabilirsiniz.")
-            if fee_items:
+        with st.popover("🔗 Kalem Bağla", use_container_width=True):
+            st.caption("Başka bir kademeye bağlı olmayan mevcut ücret kalemini bu kademeye bağlayıp kafiledeki sporculara atayabilirsiniz.")
+            linkable_fees = [f for f in fee_items if f.get("kademe_id") is None]
+            if linkable_fees:
                 pick_fee = st.selectbox(
                     "Ücret Kalemi",
-                    fee_items,
+                    linkable_fees,
                     format_func=lambda f: f"{f['name']} ({_fee_price_summary(f)})",
                     key=f"link_fee_sel_{sel_kid}",
                 )
@@ -958,10 +979,10 @@ def render_kademeler_section(store: FeeStore, categories: list[dict], invalidate
                     st.toast(f"✅ '{pick_fee['name']}' bu kademeye bağlandı ({n_asg} yeni sporcu atandı).")
                     _rerun_fragment()
             else:
-                st.info("Önce Ücret Kalemleri sekmesinden bir kalem oluşturun.")
+                st.info("Bağlanabilecek boşta ücret kalemi yok. **⚙️ Kalem & Tarifeler** sekmesinden bu kademeye doğrudan yeni kalem ekleyebilirsiniz.")
 
     with act_c3:
-        with st.popover("📋 Borç Listesi (WhatsApp)", use_container_width=True):
+        with st.popover("📋 WhatsApp Borçları", use_container_width=True):
             unpaid_members = []
             for mid in kademe["member_ids"]:
                 m_name = mem_map.get(mid, "?")
@@ -998,359 +1019,378 @@ def render_kademeler_section(store: FeeStore, categories: list[dict], invalidate
                 if new_kname.strip():
                     store.update_kademe_name(sel_kid, new_kname.strip())
                     st.toast("✅ Kademe adı güncellendi.")
-                    _rerun_fragment()
+                    st.rerun()
             if st.button("🗑️ Kademeyi Sil", key=f"btn_del_kademe_{sel_kid}", use_container_width=True):
                 store.delete_kademe(sel_kid)
+                st.session_state.pop("active_kademe_id", None)
                 st.toast("🗑️ Kademe silindi (ücret kalemleri ve ödemeler korunur).")
-                _rerun_fragment()
+                st.rerun()
 
     if matrix_rows:
-        st.markdown("##### 📊 Kademe Sporcu & Ödeme Matrisi")
+        st.markdown(f"##### 📊 {kademe['name']} — Sporcu & Ödeme Matrisi ({len(matrix_rows)} sporcu)")
         df_mat = pd.DataFrame(matrix_rows)
         st.dataframe(
             df_mat,
             hide_index=True,
             use_container_width=True,
             column_config={
-                "Toplam Tutar": st.column_config.NumberColumn(format="%.2f TL"),
-                "Ödenen": st.column_config.NumberColumn(format="%.2f TL"),
-                "Kalan Borç": st.column_config.NumberColumn(format="%.2f TL"),
+                "Toplam": st.column_config.NumberColumn(format="%.0f TL"),
+                "Ödenen": st.column_config.NumberColumn(format="%.0f TL"),
+                "Kalan": st.column_config.NumberColumn(format="%.0f TL"),
             },
         )
+    else:
+        st.info("Bu kademeye henüz sporcu eklenmemiş. Yukarıdaki **👥 Kafileyi Düzenle** butonundan sporcuları seçebilirsiniz.")
 
 
-# =====================================================================
-# ANA ÜCRET & ÖDEME TAKİBİ SAYFASI
-# =====================================================================
-@_fragment
-def render_fees_page(store, categories, invalidate_cb, today_date, default_tab=None, transactions=None):
-    ok, err = store.ensure()
-    if not ok:
-        st.error("Ücret takibi tabloları Supabase'de henüz yok (ya da bağlantı kurulamadı).")
-        st.code(SUPABASE_SQL, language="sql")
-        st.caption(f"Teknik ayrıntı: {err}")
-        return
-
-    income_cats = [c for c in categories if c.get("type") == "Gelir"]
+def render_payment_tracking_panel(
+    store: FeeStore,
+    categories: list[dict],
+    invalidate_cb,
+    today_date,
+    fee_items_subset: list[dict] = None,
+    key_prefix: str = "fees_pay",
+    default_kademe_id: int = None,
+):
+    """Seçilen (veya tek bir kademeye ait) ücret kalemleri için etkileşimli ödeme takibi tablosu."""
+    items = list(fee_items_subset) if fee_items_subset is not None else store.fee_items()
     kademeler = store.kademeler()
     k_map = {k["id"]: k for k in kademeler}
     all_members_list = store.members()
     all_mem_map = {m["id"]: m["name"] for m in all_members_list}
 
-    if default_tab == "kademeler":
-        tab_kademe, tab_pay, tab_fee, tab_mem = st.tabs(
-            ["🏕️ Kademeler", "✅ Ödeme Takibi", "🧾 Ücret Kalemleri", "👥 Sporcular"]
+    if not items:
+        st.info("Bu kademeye bağlı ücret kalemi yok. **⚙️ Kalemler & Tarifeler** sekmesinden yeni kalem ekleyebilirsiniz.")
+        return
+
+    p_hdr1, p_hdr2 = st.columns([3, 1])
+    fee = p_hdr1.selectbox(
+        "Ücret kalemi seçin",
+        items,
+        format_func=lambda f: f"{f['name']} — {_fee_price_summary(f)}",
+        key=f"{key_prefix}_item_sel",
+    )
+    tariffs = fee.get("tariffs") or []
+    rows = store.assignments(fee["id"])
+
+    with p_hdr2:
+        st.markdown("<div class='desktop-only-spacer' style='height: 27px;'></div>", unsafe_allow_html=True)
+        with st.popover("➕ Sporcu Ekle", use_container_width=True):
+            assigned_ids_pay = {r["member_id"] for r in rows}
+            free_pay = [m for m in all_members_list if m["id"] not in assigned_ids_pay]
+            if not free_pay:
+                st.info("Tüm kayıtlı sporcular zaten bu kaleme atanmış.")
+            else:
+                add_pay_sel = st.multiselect(
+                    "Eklenecek Sporcular",
+                    [m["id"] for m in free_pay],
+                    format_func=lambda i: all_mem_map[i],
+                    key=f"{key_prefix}_add_{fee['id']}",
+                )
+                pay_custom_amt = None
+                if tariffs:
+                    pay_t_idx = st.selectbox(
+                        "Başlangıç Tarifesi",
+                        options=list(range(len(tariffs))),
+                        format_func=lambda idx, _t=tariffs: _tariff_option_label(_t[idx]),
+                        key=f"{key_prefix}_add_tariff_{fee['id']}",
+                    )
+                    pay_custom_amt = float(tariffs[pay_t_idx]["amount"])
+                if st.button("➕ Seçilenleri Ata", type="primary", use_container_width=True, key=f"{key_prefix}_add_btn_{fee['id']}"):
+                    if add_pay_sel:
+                        n_new = store.assign(fee["id"], add_pay_sel, custom_amount=pay_custom_amt)
+                        st.toast(f"✅ {n_new} sporcu eklendi.")
+                        _rerun_fragment()
+                    else:
+                        st.warning("Lütfen en az bir sporcu seçin.")
+
+    if not rows:
+        st.info("Bu kaleme henüz sporcu atanmamış. **➕ Sporcu Ekle** veya aşağıdaki kademe butonundan atayabilirsiniz.")
+        if default_kademe_id and default_kademe_id in k_map:
+            dk = k_map[default_kademe_id]
+            if st.button(f"⚡ {dk['name']} Kafilesini Ata ({len(dk['member_ids'])} sporcu)", type="primary", key=f"{key_prefix}_q_def_{fee['id']}"):
+                n_asg = store.assign(fee["id"], dk["member_ids"])
+                st.toast(f"✅ {n_asg} sporcu atandı.")
+                _rerun_fragment()
+        elif kademeler:
+            q_col1, q_col2 = st.columns([2, 1])
+            q_kid = q_col1.selectbox(
+                "Kademeden Hızlı Ata",
+                list(k_map.keys()),
+                format_func=lambda kid: f"🏕️ {k_map[kid]['name']} ({len(k_map[kid]['member_ids'])} sporcu)",
+                key=f"{key_prefix}_q_k_{fee['id']}",
+            )
+            if q_col2.button("⚡ Kafileyi Ata", type="primary", use_container_width=True, key=f"{key_prefix}_btn_qk_{fee['id']}"):
+                n_asg = store.assign(fee["id"], k_map[q_kid]["member_ids"])
+                st.toast(f"✅ {n_asg} sporcu atandı.")
+                _rerun_fragment()
+        return
+
+    paid = [r for r in rows if r["status"] == "Ödendi"]
+    total = sum(float(r["amount"]) for r in rows)
+    got = sum(float(r["amount"]) for r in paid)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("👥 Sporcu", len(rows))
+    c2.metric("✅ Ödeyen", f"{len(paid)} / {len(rows)}")
+    c3.metric("💰 Toplanan", _fmt_tl(got))
+    c4.metric("⏳ Kalan", _fmt_tl(total - got))
+    st.progress(min(1.0, got / total) if total else 0.0)
+
+    if tariffs:
+        t_counts = []
+        for t in tariffs:
+            cnt = sum(1 for r in rows if abs(float(r["amount"]) - float(t["amount"])) < 0.01)
+            t_counts.append(f"**{t['name']}** ({_fmt_tl(t['amount'])}): `{cnt} kişi`")
+        st.caption("🏷️ **Tarife Dağılımı:** " + "  ·  ".join(t_counts) + " — *Tablodaki **Tarife** sütununa tıklayarak tarifeyi değiştirebilirsiniz.*")
+
+    f_col1, f_col2 = st.columns([2, 1])
+    flt = f_col1.radio(
+        "Filtre",
+        ["Hepsi", "Ödemeyenler", "Ödeyenler"],
+        horizontal=True,
+        key=f"{key_prefix}_filter",
+        label_visibility="collapsed",
+    )
+    search_mem = f_col2.text_input(
+        "🔍 Sporcu Ara",
+        placeholder="🔍 Sporcu ara...",
+        key=f"{key_prefix}_search",
+        label_visibility="collapsed",
+    ).strip()
+    search_cf = search_mem.casefold()
+    search_key = re.sub(r"[^a-z0-9_]", "_", search_cf) if search_cf else "all"
+
+    shown = [
+        r
+        for r in rows
+        if (
+            flt == "Hepsi"
+            or (flt == "Ödemeyenler" and r["status"] != "Ödendi")
+            or (flt == "Ödeyenler" and r["status"] == "Ödendi")
+        )
+        and (not search_cf or search_cf in (r.get("member_name") or "").casefold())
+    ]
+    if not shown:
+        st.info("Bu filtrede / aramada kayıt bulunamadı.")
+        return
+
+    by_id = {r["id"]: r for r in shown}
+    ver_key = f"{key_prefix}_ver"
+    ver = st.session_state.get(ver_key, 0)
+
+    if tariffs:
+        tariff_labels = [_tariff_option_label(t) for t in tariffs]
+        label_to_amt = {_tariff_option_label(t): float(t["amount"]) for t in tariffs}
+        curr_labels = []
+        for r in shown:
+            lbl = _match_tariff_label(r["amount"], tariffs)
+            if lbl not in label_to_amt:
+                label_to_amt[lbl] = float(r["amount"])
+                if lbl not in tariff_labels:
+                    tariff_labels.append(lbl)
+            curr_labels.append(lbl)
+
+        df = pd.DataFrame(
+            {
+                "Sporcu": [r["member_name"] for r in shown],
+                "Tarife": curr_labels,
+                "Tutar": [float(r["amount"]) for r in shown],
+                "Ödedi": [r["status"] == "Ödendi" for r in shown],
+                "Ödeme Tarihi": pd.to_datetime([r.get("paid_date") for r in shown]),
+            },
+            index=[r["id"] for r in shown],
+        )
+        edited = st.data_editor(
+            df,
+            hide_index=True,
+            use_container_width=True,
+            disabled=["Sporcu", "Tutar"],
+            column_config={
+                "Tarife": st.column_config.SelectboxColumn(
+                    "Tarife",
+                    options=tariff_labels,
+                    required=True,
+                    help="Sporcunun tarifesini seçin (Kaydet'e basınca tutarı otomatik güncellenir).",
+                ),
+                "Tutar": st.column_config.NumberColumn("Tutar", format="%.0f TL"),
+                "Ödedi": st.column_config.CheckboxColumn("Ödedi"),
+                "Ödeme Tarihi": st.column_config.DateColumn("Tarih", format="YYYY-MM-DD"),
+            },
+            key=f"{key_prefix}_ed_{fee['id']}_{flt}_{search_key}_{ver}",
         )
     else:
-        tab_pay, tab_fee, tab_kademe, tab_mem = st.tabs(
-            ["✅ Ödeme Takibi", "🧾 Ücret Kalemleri", "🏕️ Kademeler", "👥 Sporcular"]
+        df = pd.DataFrame(
+            {
+                "Sporcu": [r["member_name"] for r in shown],
+                "Tutar": [float(r["amount"]) for r in shown],
+                "Ödedi": [r["status"] == "Ödendi" for r in shown],
+                "Ödeme Tarihi": pd.to_datetime([r.get("paid_date") for r in shown]),
+            },
+            index=[r["id"] for r in shown],
+        )
+        edited = st.data_editor(
+            df,
+            hide_index=True,
+            use_container_width=True,
+            disabled=["Sporcu"],
+            column_config={
+                "Tutar": st.column_config.NumberColumn("Tutar", format="%.0f TL", min_value=0.0, step=50.0),
+                "Ödedi": st.column_config.CheckboxColumn("Ödedi"),
+                "Ödeme Tarihi": st.column_config.DateColumn("Tarih", format="YYYY-MM-DD"),
+            },
+            key=f"{key_prefix}_ed_{fee['id']}_{flt}_{search_key}_{ver}",
         )
 
-    # ------------------------------------------------ 1. Ödeme Takibi
-    with tab_pay:
-        items = store.fee_items()
-        if not items:
-            st.info("Henüz ücret kalemi yok. **🧾 Ücret Kalemleri** sekmesinden ekleyin.")
-        else:
-            p_hdr1, p_hdr2 = st.columns([3, 1])
-            fee = p_hdr1.selectbox(
-                "Ücret kalemi seçin",
-                items,
-                format_func=lambda f: f"{f['name']} — {_fee_price_summary(f)}",
-                key="fees_pay_item",
-            )
-            tariffs = fee.get("tariffs") or []
-            rows = store.assignments(fee["id"])
-
-            with p_hdr2:
-                st.markdown("<div style='height: 27px;'></div>", unsafe_allow_html=True)
-                with st.popover("➕ Sporcu Ekle", use_container_width=True):
-                    assigned_ids_pay = {r["member_id"] for r in rows}
-                    free_pay = [m for m in all_members_list if m["id"] not in assigned_ids_pay]
-                    if not free_pay:
-                        st.info("Tüm kayıtlı sporcular zaten bu kaleme atanmış.")
-                    else:
-                        add_pay_sel = st.multiselect(
-                            "Eklenecek Sporcular",
-                            [m["id"] for m in free_pay],
-                            format_func=lambda i: all_mem_map[i],
-                            key=f"pay_tab_add_{fee['id']}",
-                        )
-                        pay_custom_amt = None
-                        if tariffs:
-                            pay_t_idx = st.selectbox(
-                                "Başlangıç Tarifesi",
-                                options=range(len(tariffs)),
-                                format_func=lambda idx: _tariff_option_label(tariffs[idx]),
-                                key=f"pay_tab_add_tariff_{fee['id']}",
-                            )
-                            pay_custom_amt = float(tariffs[pay_t_idx]["amount"])
-                        if st.button("➕ Seçilenleri Ata", type="primary", use_container_width=True, key=f"pay_tab_add_btn_{fee['id']}"):
-                            if add_pay_sel:
-                                n_new = store.assign(fee["id"], add_pay_sel, custom_amount=pay_custom_amt)
-                                st.toast(f"✅ {n_new} sporcu eklendi.")
-                                _rerun_fragment()
-                            else:
-                                st.warning("Lütfen en az bir sporcu seçin.")
-
-            if not rows:
-                st.info("Bu kaleme henüz sporcu atanmamış. Sağ üstteki **➕ Sporcu Ekle** veya aşağıdaki kademe butonundan atayabilirsiniz.")
-                if kademeler:
-                    q_col1, q_col2 = st.columns([2, 1])
-                    q_kid = q_col1.selectbox(
-                        "Kademeden Hızlı Ata",
-                        list(k_map.keys()),
-                        format_func=lambda kid: f"🏕️ {k_map[kid]['name']} ({len(k_map[kid]['member_ids'])} sporcu)",
-                        key=f"quick_kademe_assign_{fee['id']}",
-                    )
-                    if q_col2.button("⚡ Kafileyi Ata", type="primary", use_container_width=True, key=f"btn_q_kademe_{fee['id']}"):
-                        n_asg = store.assign(fee["id"], k_map[q_kid]["member_ids"])
-                        st.toast(f"✅ {n_asg} sporcu atandı.")
-                        _rerun_fragment()
+    b_save, b_wa = st.columns([2, 1])
+    save_clicked = b_save.button("💾 Değişiklikleri Kaydet", type="primary", use_container_width=True, key=f"{key_prefix}_save_{fee['id']}")
+    with b_wa:
+        with st.popover("📋 WhatsApp Listesi", use_container_width=True):
+            unpaid_rows = [r for r in rows if r["status"] != "Ödendi"]
+            if not unpaid_rows:
+                st.success("🎉 Bu kalemde tüm sporcular ödeme yaptı!")
             else:
-                paid = [r for r in rows if r["status"] == "Ödendi"]
-                total = sum(float(r["amount"]) for r in rows)
-                got = sum(float(r["amount"]) for r in paid)
-                c1, c2, c3, c4 = st.columns(4)
-                c1.metric("Sporcu", len(rows))
-                c2.metric("Ödeyen", f"{len(paid)} / {len(rows)}")
-                c3.metric("Toplanan", _fmt_tl(got))
-                c4.metric("Kalan", _fmt_tl(total - got))
-                st.progress(min(1.0, got / total) if total else 0.0)
+                wa_lines = [f"📢 *{fee['name']} — Ödeme Bekleyenler ({len(unpaid_rows)} kişi)*", ""]
+                for idx_u, u in enumerate(unpaid_rows, 1):
+                    wa_lines.append(f"{idx_u}. {u['member_name']} — {_fmt_tl(u['amount'])}")
+                total_rem = sum(float(u["amount"]) for u in unpaid_rows)
+                wa_lines.extend(["", f"💰 Toplam Kalan: {_fmt_tl(total_rem)}"])
+                st.caption("Sağ üstteki kopyala simgesine basıp WhatsApp grubuna yapıştırabilirsiniz:")
+                st.code("\n".join(wa_lines), language=None)
 
-                if tariffs:
-                    t_counts = []
-                    for t in tariffs:
-                        cnt = sum(1 for r in rows if abs(float(r["amount"]) - float(t["amount"])) < 0.01)
-                        t_counts.append(f"**{t['name']}** ({_fmt_tl(t['amount'])}): `{cnt} kişi`")
-                    st.caption("🏷️ **Tarife Dağılımı:** " + "  ·  ".join(t_counts) + " — *Tablodaki **Tarife** sütununa tıklayarak sporcunun tarifesini değiştirebilirsiniz.*")
+    if save_clicked:
+        n_paid = n_unpaid = n_date = n_tariff = 0
+        for aid, row in edited.iterrows():
+            a = by_id.get(aid)
+            if a is None:
+                continue
+            was_paid = a["status"] == "Ödendi"
+            now_paid = bool(row["Ödedi"])
+            new_date = _to_date_str(row["Ödeme Tarihi"])
+            old_date = _to_date_str(a.get("paid_date"))
 
-                f_col1, f_col2 = st.columns([2, 1])
-                flt = f_col1.radio(
-                    "Filtre",
-                    ["Hepsi", "Ödemeyenler", "Ödeyenler"],
-                    horizontal=True,
-                    key="fees_pay_filter",
-                    label_visibility="collapsed",
-                )
-                search_mem = f_col2.text_input(
-                    "🔍 Sporcu Ara",
-                    placeholder="🔍 Sporcu ara...",
-                    key="fees_pay_search",
-                    label_visibility="collapsed",
-                ).strip()
-                search_cf = search_mem.casefold()
-                search_key = re.sub(r"[^a-z0-9_]", "_", search_cf) if search_cf else "all"
+            old_amt = float(a["amount"])
+            if tariffs and "Tarife" in row:
+                chosen_lbl = row["Tarife"]
+                new_amt = float(label_to_amt.get(chosen_lbl, old_amt))
+            else:
+                new_amt = float(row["Tutar"]) if pd.notna(row["Tutar"]) else old_amt
 
-                shown = [
-                    r
-                    for r in rows
-                    if (
-                        flt == "Hepsi"
-                        or (flt == "Ödemeyenler" and r["status"] != "Ödendi")
-                        or (flt == "Ödeyenler" and r["status"] == "Ödendi")
-                    )
-                    and (not search_cf or search_cf in (r.get("member_name") or "").casefold())
-                ]
-                if not shown:
-                    st.info("Bu filtrede / aramada kayıt bulunamadı.")
-                else:
-                    by_id = {r["id"]: r for r in shown}
-                    ver = st.session_state.get("fees_pay_ver", 0)
+            amt_changed = abs(new_amt - old_amt) >= 0.01
 
-                    if tariffs:
-                        tariff_labels = [_tariff_option_label(t) for t in tariffs]
-                        label_to_amt = {_tariff_option_label(t): float(t["amount"]) for t in tariffs}
-                        curr_labels = []
-                        for r in shown:
-                            lbl = _match_tariff_label(r["amount"], tariffs)
-                            if lbl not in label_to_amt:
-                                label_to_amt[lbl] = float(r["amount"])
-                                if lbl not in tariff_labels:
-                                    tariff_labels.append(lbl)
-                            curr_labels.append(lbl)
+            if now_paid and not was_paid:
+                store.mark_paid(a, fee, a["member_name"], new_date, override_amount=new_amt)
+                n_paid += 1
+                if amt_changed:
+                    n_tariff += 1
+            elif not now_paid and was_paid:
+                store.unmark_paid(a)
+                if amt_changed:
+                    store.set_assignment_amount(a, fee, new_amt)
+                    n_tariff += 1
+                n_unpaid += 1
+            else:
+                if amt_changed:
+                    store.set_assignment_amount(a, fee, new_amt)
+                    n_tariff += 1
+                if now_paid and was_paid and new_date and new_date != old_date:
+                    store.set_paid_date(a, new_date)
+                    n_date += 1
 
-                        df = pd.DataFrame(
-                            {
-                                "Sporcu": [r["member_name"] for r in shown],
-                                "Tarife": curr_labels,
-                                "Tutar": [float(r["amount"]) for r in shown],
-                                "Ödedi": [r["status"] == "Ödendi" for r in shown],
-                                "Ödeme Tarihi": pd.to_datetime([r.get("paid_date") for r in shown]),
-                            },
-                            index=[r["id"] for r in shown],
-                        )
-                        edited = st.data_editor(
-                            df,
-                            hide_index=True,
-                            use_container_width=True,
-                            disabled=["Sporcu", "Tutar"],
-                            column_config={
-                                "Tarife": st.column_config.SelectboxColumn(
-                                    "Tarife Seçimi",
-                                    options=tariff_labels,
-                                    required=True,
-                                    help="Sporcunun tarifesini seçin (Kaydet'e basınca tutarı otomatik güncellenir).",
-                                ),
-                                "Tutar": st.column_config.NumberColumn("Tutar", format="%.2f TL"),
-                                "Ödedi": st.column_config.CheckboxColumn("Ödedi"),
-                                "Ödeme Tarihi": st.column_config.DateColumn("Ödeme Tarihi", format="YYYY-MM-DD"),
-                            },
-                            key=f"fees_editor_{fee['id']}_{flt}_{search_key}_{ver}",
-                        )
-                    else:
-                        df = pd.DataFrame(
-                            {
-                                "Sporcu": [r["member_name"] for r in shown],
-                                "Tutar": [float(r["amount"]) for r in shown],
-                                "Ödedi": [r["status"] == "Ödendi" for r in shown],
-                                "Ödeme Tarihi": pd.to_datetime([r.get("paid_date") for r in shown]),
-                            },
-                            index=[r["id"] for r in shown],
-                        )
-                        edited = st.data_editor(
-                            df,
-                            hide_index=True,
-                            use_container_width=True,
-                            disabled=["Sporcu"],
-                            column_config={
-                                "Tutar": st.column_config.NumberColumn(
-                                    "Tutar (Kişiye Özel Düzenlenebilir)", format="%.2f TL", min_value=0.0, step=50.0
-                                ),
-                                "Ödedi": st.column_config.CheckboxColumn("Ödedi"),
-                                "Ödeme Tarihi": st.column_config.DateColumn("Ödeme Tarihi", format="YYYY-MM-DD"),
-                            },
-                            key=f"fees_editor_{fee['id']}_{flt}_{search_key}_{ver}",
-                        )
-
-                    b_save, b_wa = st.columns([2, 1])
-                    save_clicked = b_save.button("💾 Değişiklikleri Kaydet", type="primary", use_container_width=True, key="fees_pay_save")
-                    with b_wa:
-                        with st.popover("📋 Ödemeyenler (WhatsApp)", use_container_width=True):
-                            unpaid_rows = [r for r in rows if r["status"] != "Ödendi"]
-                            if not unpaid_rows:
-                                st.success("🎉 Bu kalemde tüm sporcular ödeme yaptı!")
-                            else:
-                                wa_lines = [f"📢 *{fee['name']} — Ödeme Bekleyenler ({len(unpaid_rows)} kişi)*", ""]
-                                for idx_u, u in enumerate(unpaid_rows, 1):
-                                    wa_lines.append(f"{idx_u}. {u['member_name']} — {_fmt_tl(u['amount'])}")
-                                total_rem = sum(float(u["amount"]) for u in unpaid_rows)
-                                wa_lines.extend(["", f"💰 Toplam Kalan: {_fmt_tl(total_rem)}"])
-                                st.caption("Sağ üstteki kopyala simgesine basıp WhatsApp grubuna yapıştırabilirsiniz:")
-                                st.code("\n".join(wa_lines), language=None)
-
-                    if save_clicked:
-                        n_paid = n_unpaid = n_date = n_tariff = 0
-                        for aid, row in edited.iterrows():
-                            a = by_id.get(aid)
-                            if a is None:
-                                continue
-                            was_paid = a["status"] == "Ödendi"
-                            now_paid = bool(row["Ödedi"])
-                            new_date = _to_date_str(row["Ödeme Tarihi"])
-                            old_date = _to_date_str(a.get("paid_date"))
-
-                            old_amt = float(a["amount"])
-                            if tariffs and "Tarife" in row:
-                                chosen_lbl = row["Tarife"]
-                                new_amt = float(label_to_amt.get(chosen_lbl, old_amt))
-                            else:
-                                new_amt = float(row["Tutar"]) if pd.notna(row["Tutar"]) else old_amt
-
-                            amt_changed = abs(new_amt - old_amt) >= 0.01
-
-                            if now_paid and not was_paid:
-                                store.mark_paid(a, fee, a["member_name"], new_date, override_amount=new_amt)
-                                n_paid += 1
-                                if amt_changed:
-                                    n_tariff += 1
-                            elif not now_paid and was_paid:
-                                store.unmark_paid(a)
-                                if amt_changed:
-                                    store.set_assignment_amount(a, fee, new_amt)
-                                    n_tariff += 1
-                                n_unpaid += 1
-                            else:
-                                if amt_changed:
-                                    store.set_assignment_amount(a, fee, new_amt)
-                                    n_tariff += 1
-                                if now_paid and was_paid and new_date and new_date != old_date:
-                                    store.set_paid_date(a, new_date)
-                                    n_date += 1
-
-                        if n_paid or n_unpaid or n_date or n_tariff:
-                            st.session_state["fees_pay_ver"] = ver + 1
-                            invalidate_cb()
-                            parts = []
-                            if n_paid:
-                                parts.append(f"{n_paid} ödendi")
-                            if n_unpaid:
-                                parts.append(f"{n_unpaid} geri alındı")
-                            if n_tariff:
-                                parts.append(f"{n_tariff} tarife/tutar güncellendi")
-                            if n_date:
-                                parts.append(f"{n_date} tarih güncellendi")
-                            st.toast("✅ " + ", ".join(parts) + ".")
-                            _rerun_fragment()
-                        else:
-                            st.info("Değişiklik yok.")
-
-    # ------------------------------------------------ 2. Ücret Kalemleri
-    with tab_fee:
-        members = store.members()
-        mem_map = {m["id"]: m["name"] for m in members}
-        fee_list = store.fee_items()
-
-        h_col1, h_col2 = st.columns([3, 1])
-        h_col1.markdown(f"#### 🧾 Ücret Kalemleri ({len(fee_list)})")
-        show_new_fee = st.session_state.get("show_new_fee_form", False)
-        if h_col2.button(
-            "✖️ Kapat" if show_new_fee else "➕ Yeni Kalem Ekle",
-            key="toggle_new_fee_btn",
-            type="secondary" if show_new_fee else "primary",
-            use_container_width=True,
-        ):
-            st.session_state["show_new_fee_form"] = not show_new_fee
+        if n_paid or n_unpaid or n_date or n_tariff:
+            st.session_state[ver_key] = ver + 1
+            invalidate_cb()
+            parts = []
+            if n_paid:
+                parts.append(f"{n_paid} ödendi")
+            if n_unpaid:
+                parts.append(f"{n_unpaid} geri alındı")
+            if n_tariff:
+                parts.append(f"{n_tariff} tarife/tutar güncellendi")
+            if n_date:
+                parts.append(f"{n_date} tarih güncellendi")
+            st.toast("✅ " + ", ".join(parts) + ".")
             _rerun_fragment()
+        else:
+            st.info("Değişiklik yok.")
 
-        if st.session_state.get("show_new_fee_form", False):
-            if not income_cats:
-                st.warning("Önce Kategori Yönetimi'nden bir **Gelir** kategorisi oluşturun.")
+
+def render_fee_items_panel(
+    store: FeeStore,
+    categories: list[dict],
+    invalidate_cb,
+    fee_items_subset: list[dict] = None,
+    key_prefix: str = "fees_item",
+    fixed_kademe_id: int = None,
+):
+    """Ücret kalemleri & tarife yönetimi (tüm kalemler veya tek bir kademe için filtrelenmiş)."""
+    income_cats = [c for c in categories if c.get("type") == "Gelir"]
+    kademeler = store.kademeler()
+    k_map = {k["id"]: k for k in kademeler}
+    members = store.members()
+    mem_map = {m["id"]: m["name"] for m in members}
+    fee_list = list(fee_items_subset) if fee_items_subset is not None else store.fee_items()
+
+    form_state_key = f"{key_prefix}_show_new_form"
+    h_col1, h_col2 = st.columns([3, 1.3])
+    title_txt = (
+        f"#### ⚙️ {k_map[fixed_kademe_id]['name']} Kalemleri ({len(fee_list)})"
+        if fixed_kademe_id and fixed_kademe_id in k_map
+        else f"#### 🧾 Ücret Kalemleri ({len(fee_list)})"
+    )
+    h_col1.markdown(title_txt)
+    show_new_fee = st.session_state.get(form_state_key, False)
+    if h_col2.button(
+        "✖️ Kapat" if show_new_fee else "➕ Yeni Kalem Ekle",
+        key=f"{key_prefix}_toggle_new",
+        type="secondary" if show_new_fee else "primary",
+        use_container_width=True,
+    ):
+        st.session_state[form_state_key] = not show_new_fee
+        _rerun_fragment()
+
+    if st.session_state.get(form_state_key, False):
+        if not income_cats:
+            st.warning("Önce Kategori Yönetimi'nden bir **Gelir** kategorisi oluşturun.")
+        else:
+            pricing_mode = st.radio(
+                "Ücretlendirme Tipi",
+                ["🏷️ Tek Sabit Fiyat (Örn: Otel, Forma)", "📊 Çoklu Tarife (Örn: Ulaşım -> Öğrenci / Mezun)"],
+                horizontal=True,
+                key=f"{key_prefix}_pricing_mode",
+            )
+            is_multi_tariff = pricing_mode.startswith("📊")
+
+            if fixed_kademe_id and fixed_kademe_id in k_map:
+                assign_mode = "🏕️ Kademeye Gelenlere Ata"
+                st.caption(f"Bu kalem otomatik olarak **{k_map[fixed_kademe_id]['name']}** kademesine bağlanıp kafilesindeki {len(k_map[fixed_kademe_id]['member_ids'])} sporcuya atanacaktır.")
             else:
-                pricing_mode = st.radio(
-                    "Ücretlendirme Tipi",
-                    ["🏷️ Tek Sabit Fiyat (Örn: Otel, Forma)", "📊 Çoklu Tarife (Örn: Ulaşım -> Öğrenci / Mezun / Tek Yön)"],
-                    horizontal=True,
-                    key="new_fee_pricing_mode",
-                )
-                is_multi_tariff = pricing_mode.startswith("📊")
-
                 assign_mode_opts = ["🏕️ Kademeye Gelenlere Ata"] if kademeler else []
                 assign_mode_opts += ["👥 Tüm Sporculara Ata", "🎯 Sadece Seçilen Sporculara Ata"]
-                assign_mode = st.radio("Kimlere Atansın?", assign_mode_opts, horizontal=True, key="new_fee_assign_mode")
+                assign_mode = st.radio("Kimlere Atansın?", assign_mode_opts, horizontal=True, key=f"{key_prefix}_assign_mode")
 
-                with st.form("fees_new_item", clear_on_submit=True):
-                    f1, f2 = st.columns([2, 1])
-                    name = f1.text_input("Kalem Adı", placeholder="Örn: Tokat Ulaşım veya Tokat Otel")
-                    cat = f2.selectbox(
-                        "Gelir Kategorisi",
-                        income_cats,
-                        format_func=lambda c: f"{c['emoji']} {c['name']}",
+            with st.form(f"{key_prefix}_new_form", clear_on_submit=True):
+                f1, f2 = st.columns([2, 1])
+                name = f1.text_input("Kalem Adı", placeholder="Örn: Aydın Otel veya Aydın Ulaşım")
+                cat = f2.selectbox(
+                    "Gelir Kategorisi",
+                    income_cats,
+                    format_func=lambda c: f"{c['emoji']} {c['name']}",
+                )
+
+                if is_multi_tariff:
+                    tariffs_raw = st.text_area(
+                        "Tarifeler (Her satıra `Tarife Adı: Fiyat` yazın — ilk satır varsayılan tarife olur)",
+                        value="Öğrenci: 1850\nMezun: 2800\nTek Yön Gidiş/Geliş: 1250\nYalnız Şehir İçi: 400",
+                        height=115,
                     )
+                    amount = 0.0
+                else:
+                    amount = st.number_input("Birim Fiyat (TL)", min_value=0.0, step=50.0, format="%.2f")
+                    tariffs_raw = ""
 
-                    if is_multi_tariff:
-                        tariffs_raw = st.text_area(
-                            "Tarifeler (Her satıra `Tarife Adı: Fiyat` yazın — ilk satır varsayılan tarife olur)",
-                            value="Öğrenci: 1450\nMezun: 2400\nTek Yön Gidiş/Geliş: 850\nYalnız Şehir İçi: 300",
-                            height=115,
-                        )
-                        amount = 0.0
-                    else:
-                        amount = st.number_input("Birim Fiyat (TL)", min_value=0.0, step=50.0, format="%.2f")
-                        tariffs_raw = ""
-
-                    sel_kademe_id = None
-                    chosen = []
+                sel_kademe_id = fixed_kademe_id
+                chosen = []
+                if not fixed_kademe_id:
                     if assign_mode.startswith("🏕️") and kademeler:
                         sel_kademe_id = st.selectbox(
                             "Hangi Kademeye Gelenler?",
@@ -1364,223 +1404,291 @@ def render_fees_page(store, categories, invalidate_cb, today_date, default_tab=N
                             format_func=lambda i: mem_map[i],
                         )
 
-                    if st.form_submit_button("✅ Kalemi Oluştur", type="primary"):
-                        parsed_tariffs = parse_tariffs_text(tariffs_raw) if is_multi_tariff else []
-                        if not name.strip():
-                            st.error("Kalem adı boş olamaz.")
-                        elif is_multi_tariff and not parsed_tariffs:
-                            st.error("Lütfen en az bir geçerli tarife girin (Örn: `Öğrenci: 1450`).")
+                if st.form_submit_button("✅ Kalemi Oluştur", type="primary"):
+                    parsed_tariffs = parse_tariffs_text(tariffs_raw) if is_multi_tariff else []
+                    if not name.strip():
+                        st.error("Kalem adı boş olamaz.")
+                    elif is_multi_tariff and not parsed_tariffs:
+                        st.error("Lütfen en az bir geçerli tarife girin (Örn: `Öğrenci: 1850`).")
+                    else:
+                        fid = store.add_fee_item(
+                            name,
+                            amount,
+                            cat["id"],
+                            tariffs=parsed_tariffs,
+                            kademe_id=sel_kademe_id,
+                        )
+                        if sel_kademe_id in k_map and assign_mode.startswith("🏕️"):
+                            target_ids = k_map[sel_kademe_id]["member_ids"]
+                        elif assign_mode.startswith("👥"):
+                            target_ids = list(mem_map.keys())
                         else:
-                            fid = store.add_fee_item(
-                                name,
-                                amount,
-                                cat["id"],
-                                tariffs=parsed_tariffs,
-                                kademe_id=sel_kademe_id,
-                            )
-                            if assign_mode.startswith("🏕️") and sel_kademe_id in k_map:
-                                target_ids = k_map[sel_kademe_id]["member_ids"]
-                            elif assign_mode.startswith("👥"):
-                                target_ids = list(mem_map.keys())
-                            else:
-                                target_ids = chosen
-                            n = store.assign(fid, target_ids) if target_ids else 0
-                            st.session_state["show_new_fee_form"] = False
-                            st.toast(f"✅ '{name.strip()}' oluşturuldu ve {n} sporcuya atandı.")
-                            _rerun_fragment()
+                            target_ids = chosen
+                        n = store.assign(fid, target_ids) if target_ids else 0
+                        st.session_state[form_state_key] = False
+                        st.toast(f"✅ '{name.strip()}' oluşturuldu ve {n} sporcuya atandı.")
+                        _rerun_fragment()
 
-        if not fee_list:
-            st.info("Henüz kayıtlı bir ücret kalemi yok. Sağ üstteki **➕ Yeni Kalem Ekle** butonuna basarak oluşturabilirsiniz.")
+    if not fee_list:
+        st.info("Henüz bu bölümde kayıtlı ücret kalemi yok. **➕ Yeni Kalem Ekle** butonundan oluşturabilirsiniz.")
+        return
+
+    for f in fee_list:
+        asg = store.assignments(f["id"])
+        paid_n = sum(1 for a in asg if a["status"] == "Ödendi")
+        k_badge = (
+            f" · 🏕️ {k_map[f['kademe_id']]['name']}"
+            if (not fixed_kademe_id and f.get("kademe_id") in k_map)
+            else ""
+        )
+        with st.expander(f"{f['name']} — {_fee_price_summary(f)}{k_badge} · {paid_n}/{len(asg)} ödedi"):
+            assigned_ids = {a["member_id"] for a in asg}
+            free = [m for m in members if m["id"] not in assigned_ids]
+
+            if kademeler and not fixed_kademe_id:
+                kc1, kc2 = st.columns([2, 1])
+                pick_k = kc1.selectbox(
+                    "🏕️ Kademe Kafilesinden Ata",
+                    list(k_map.keys()),
+                    index=list(k_map.keys()).index(f["kademe_id"]) if f.get("kademe_id") in k_map else 0,
+                    format_func=lambda kid: f"🏕️ {k_map[kid]['name']} ({len(k_map[kid]['member_ids'])} sporcu)",
+                    key=f"{key_prefix}_kpick_{f['id']}",
+                )
+                if kc2.button("⚡ Bu Kademeyi Ata", key=f"{key_prefix}_kbtn_{f['id']}", use_container_width=True):
+                    store.update_fee_item(
+                        f["id"],
+                        f["name"],
+                        f["amount"],
+                        f["category_id"],
+                        tariffs=f.get("tariffs"),
+                        kademe_id=pick_k,
+                    )
+                    n_added = store.assign(f["id"], k_map[pick_k]["member_ids"])
+                    st.toast(f"✅ Kademeden {n_added} yeni sporcu eklendi.")
+                    _rerun_fragment()
+
+            if free:
+                f_tariffs = f.get("tariffs") or []
+                chosen_custom_amt = None
+                if f_tariffs:
+                    sel_c1, sel_c2 = st.columns([2, 1])
+                    add_sel = sel_c1.multiselect(
+                        "Tek tek sorumlu sporcu ekle",
+                        [m["id"] for m in free],
+                        format_func=lambda i: mem_map[i],
+                        key=f"{key_prefix}_add_{f['id']}",
+                    )
+                    t_idx = sel_c2.selectbox(
+                        "Başlangıç Tarifesi",
+                        options=list(range(len(f_tariffs))),
+                        format_func=lambda idx, _ft=f_tariffs: _tariff_option_label(_ft[idx]),
+                        key=f"{key_prefix}_add_t_{f['id']}",
+                    )
+                    chosen_custom_amt = float(f_tariffs[t_idx]["amount"])
+                else:
+                    add_sel = st.multiselect(
+                        "Tek tek sorumlu sporcu ekle",
+                        [m["id"] for m in free],
+                        format_func=lambda i: mem_map[i],
+                        key=f"{key_prefix}_add_{f['id']}",
+                    )
+                b1, b2 = st.columns(2)
+                if b1.button("➕ Seçilenleri ata", key=f"{key_prefix}_addbtn_{f['id']}", use_container_width=True) and add_sel:
+                    store.assign(f["id"], add_sel, custom_amount=chosen_custom_amt)
+                    st.toast("✅ Sporcular atandı.")
+                    _rerun_fragment()
+                if b2.button("➕ Kalan herkesi ata", key=f"{key_prefix}_addall_{f['id']}", use_container_width=True):
+                    store.assign(f["id"], [m["id"] for m in free], custom_amount=chosen_custom_amt)
+                    st.toast("✅ Tüm sporcular atandı.")
+                    _rerun_fragment()
+
+            if asg:
+                rm_map = {a["id"]: a["member_name"] + (" (ödedi)" if a["status"] == "Ödendi" else "") for a in asg}
+                rm_sel = st.multiselect(
+                    "Sorumluluktan çıkar",
+                    list(rm_map.keys()),
+                    format_func=lambda i, _rm=rm_map: _rm[i],
+                    key=f"{key_prefix}_rm_{f['id']}",
+                )
+                if rm_sel and st.button("➖ Seçilenleri çıkar", key=f"{key_prefix}_rmbtn_{f['id']}"):
+                    tx_ch = store.remove_assignments(rm_sel)
+                    if tx_ch:
+                        invalidate_cb()
+                    st.toast("✅ Atamalar kaldırıldı.")
+                    _rerun_fragment()
+
+            with st.popover("✏️ Kalemi & Tarifeleri Düzenle / Sil"):
+                with st.form(f"{key_prefix}_edit_{f['id']}"):
+                    n_name = st.text_input("Kalem Adı", value=f["name"])
+                    n_amount = st.number_input(
+                        "Sabit Fiyat (Çoklu tarife yoksa geçerlidir)",
+                        min_value=0.0,
+                        step=50.0,
+                        format="%.2f",
+                        value=float(f["amount"]),
+                    )
+                    n_tariffs_txt = st.text_area(
+                        "Çoklu Tarifeler (Her satıra `Ad: Fiyat`, tek fiyat için boş bırakın)",
+                        value=format_tariffs_text(f.get("tariffs") or []),
+                        height=100,
+                        placeholder="Öğrenci: 1850\nMezun: 2800\nTek Yön: 1250",
+                    )
+                    cur_idx = next((i for i, c in enumerate(income_cats) if c["id"] == f["category_id"]), 0)
+                    n_cat = (
+                        st.selectbox(
+                            "Gelir kategorisi",
+                            income_cats,
+                            index=cur_idx,
+                            format_func=lambda c: f"{c['emoji']} {c['name']}",
+                        )
+                        if income_cats
+                        else None
+                    )
+                    upd = st.checkbox("Tek fiyatlıysa ödenmemiş sporcuların tutarını da güncelle", value=False)
+                    if st.form_submit_button("Değişiklikleri Kaydet", type="primary") and n_cat:
+                        new_tariffs = parse_tariffs_text(n_tariffs_txt)
+                        store.update_fee_item(
+                            f["id"],
+                            n_name,
+                            n_amount,
+                            n_cat["id"],
+                            tariffs=new_tariffs,
+                            kademe_id=f.get("kademe_id"),
+                            update_unpaid=upd,
+                        )
+                        st.toast("✅ Kalem ve tarifeler güncellendi.")
+                        _rerun_fragment()
+                if st.button("🗑️ Bu Kalemi Tamamen Sil", key=f"{key_prefix}_delbtn_{f['id']}", use_container_width=True):
+                    store.delete_fee_item(f["id"])
+                    invalidate_cb()
+                    st.toast("🗑️ Kalem silindi.")
+                    _rerun_fragment()
+
+
+def render_members_pool_panel(store: FeeStore, invalidate_cb, key_prefix: str = "fees_mem"):
+    """Takım sporcu havuzu yönetimi."""
+    members = store.members()
+    m_col1, m_col2 = st.columns([3, 1.2])
+    m_col1.markdown(f"#### 👥 Kayıtlı Sporcular ({len(members)})")
+    st_key = f"{key_prefix}_show_new"
+    show_new_mem = st.session_state.get(st_key, False)
+    if m_col2.button(
+        "✖️ Kapat" if show_new_mem else "➕ Sporcu Ekle",
+        key=f"{key_prefix}_toggle_new",
+        type="secondary" if show_new_mem else "primary",
+        use_container_width=True,
+    ):
+        st.session_state[st_key] = not show_new_mem
+        _rerun_fragment()
+
+    if st.session_state.get(st_key, False):
+        with st.form(f"{key_prefix}_new_form", clear_on_submit=True):
+            txt = st.text_area(
+                "Her satıra bir isim yazın (toplu yapıştırabilirsiniz)",
+                height=110,
+                placeholder="Ahmet Yılmaz\nAyşe Demir",
+            )
+            if st.form_submit_button("✅ Sporcuları Kaydet", type="primary"):
+                n = store.add_members(txt.splitlines())
+                if n:
+                    st.session_state[st_key] = False
+                    st.toast(f"✅ {n} sporcu eklendi.")
+                    _rerun_fragment()
+                else:
+                    st.info("Yeni isim bulunamadı (zaten kayıtlı olabilir).")
+
+    if members:
+        mem_search = st.text_input(
+            "🔍 Sporcu Ara",
+            placeholder="🔍 İsim yazarak filtrele...",
+            key=f"{key_prefix}_search",
+            label_visibility="collapsed",
+        ).strip().casefold()
+        shown_members = [
+            m for m in members
+            if not mem_search or mem_search in (m.get("name") or "").casefold()
+        ]
+        if not shown_members:
+            st.info("Aramanızla eşleşen sporcu bulunamadı.")
         else:
-            for f in fee_list:
-                asg = store.assignments(f["id"])
-                paid_n = sum(1 for a in asg if a["status"] == "Ödendi")
-                k_badge = f" · 🏕️ {k_map[f['kademe_id']]['name']}" if f.get("kademe_id") in k_map else ""
-                with st.expander(f"{f['name']} — {_fee_price_summary(f)}{k_badge}  ·  {paid_n}/{len(asg)} ödedi"):
-                    assigned_ids = {a["member_id"] for a in asg}
-                    free = [m for m in members if m["id"] not in assigned_ids]
+            st.dataframe(
+                pd.DataFrame({"Sporcu Adı": [m["name"] for m in shown_members]}),
+                hide_index=True,
+                use_container_width=True,
+            )
+        with st.popover("🗑️ Sporcu Sil"):
+            mem_map = {m["id"]: m["name"] for m in members}
+            del_sel = st.multiselect("Silinecek sporcular", list(mem_map.keys()), format_func=lambda i: mem_map[i], key=f"{key_prefix}_del_ms")
+            if st.button("Seçilen Sporcuları Sil", type="primary", disabled=not del_sel, key=f"{key_prefix}_del_btn"):
+                tx_ch = store.delete_members(del_sel)
+                if tx_ch:
+                    invalidate_cb()
+                st.toast("🗑️ Seçilen sporcular silindi.")
+                _rerun_fragment()
+    else:
+        st.info("Henüz sporcu yok. **➕ Sporcu Ekle** butonuna basarak ekleyebilirsiniz.")
 
-                    if kademeler:
-                        kc1, kc2 = st.columns([2, 1])
-                        pick_k = kc1.selectbox(
-                            "🏕️ Kademe Kafilesinden Ata",
-                            list(k_map.keys()),
-                            index=list(k_map.keys()).index(f["kademe_id"]) if f.get("kademe_id") in k_map else 0,
-                            format_func=lambda kid: f"🏕️ {k_map[kid]['name']} ({len(k_map[kid]['member_ids'])} sporcu)",
-                            key=f"fee_kademe_pick_{f['id']}",
-                        )
-                        if kc2.button("⚡ Bu Kademeyi Ata", key=f"fee_kademe_btn_{f['id']}", use_container_width=True):
-                            store.update_fee_item(
-                                f["id"],
-                                f["name"],
-                                f["amount"],
-                                f["category_id"],
-                                tariffs=f.get("tariffs"),
-                                kademe_id=pick_k,
-                            )
-                            n_added = store.assign(f["id"], k_map[pick_k]["member_ids"])
-                            st.toast(f"✅ Kademeden {n_added} yeni sporcu eklendi.")
-                            _rerun_fragment()
 
-                    if free:
-                        f_tariffs = f.get("tariffs") or []
-                        chosen_custom_amt = None
-                        if f_tariffs:
-                            sel_c1, sel_c2 = st.columns([2, 1])
-                            add_sel = sel_c1.multiselect(
-                                "Tek tek sorumlu sporcu ekle",
-                                [m["id"] for m in free],
-                                format_func=lambda i: mem_map[i],
-                                key=f"fees_add_{f['id']}",
-                            )
-                            t_idx = sel_c2.selectbox(
-                                "Başlangıç Tarifesi",
-                                options=range(len(f_tariffs)),
-                                format_func=lambda idx: _tariff_option_label(f_tariffs[idx]),
-                                key=f"fees_add_tariff_{f['id']}",
-                            )
-                            chosen_custom_amt = float(f_tariffs[t_idx]["amount"])
-                        else:
-                            add_sel = st.multiselect(
-                                "Tek tek sorumlu sporcu ekle",
-                                [m["id"] for m in free],
-                                format_func=lambda i: mem_map[i],
-                                key=f"fees_add_{f['id']}",
-                            )
-                        b1, b2 = st.columns(2)
-                        if b1.button("➕ Seçilenleri ata", key=f"fees_addbtn_{f['id']}", use_container_width=True) and add_sel:
-                            store.assign(f["id"], add_sel, custom_amount=chosen_custom_amt)
-                            st.toast("✅ Sporcular atandı.")
-                            _rerun_fragment()
-                        if b2.button("➕ Kalan herkesi ata", key=f"fees_addall_{f['id']}", use_container_width=True):
-                            store.assign(f["id"], [m["id"] for m in free], custom_amount=chosen_custom_amt)
-                            st.toast("✅ Tüm sporcular atandı.")
-                            _rerun_fragment()
+def render_kademeler_section(store: FeeStore, categories: list[dict], invalidate_cb, transactions: list[dict] = None):
+    kademeler = store.kademeler()
+    kh1, kh2 = st.columns([3, 1.2])
+    kh1.markdown(f"#### 🏕️ Kademeler & Kafile Listeleri ({len(kademeler)})")
+    show_new_k = st.session_state.get("show_new_kademe_form", False)
+    if kh2.button(
+        "✖️ Kapat" if show_new_k else "➕ Yeni Kademe Ekle",
+        key="toggle_new_kademe_btn",
+        type="secondary" if show_new_k else "primary",
+        use_container_width=True,
+    ):
+        st.session_state["show_new_kademe_form"] = not show_new_k
+        _rerun_fragment()
 
-                    if asg:
-                        rm_map = {a["id"]: a["member_name"] + (" (ödedi)" if a["status"] == "Ödendi" else "") for a in asg}
-                        rm_sel = st.multiselect(
-                            "Sorumluluktan çıkar",
-                            list(rm_map.keys()),
-                            format_func=lambda i: rm_map[i],
-                            key=f"fees_rm_{f['id']}",
-                        )
-                        if rm_sel and st.button("➖ Seçilenleri çıkar", key=f"fees_rmbtn_{f['id']}"):
-                            tx_ch = store.remove_assignments(rm_sel)
-                            if tx_ch:
-                                invalidate_cb()
-                            st.toast("✅ Atamalar kaldırıldı.")
-                            _rerun_fragment()
+    if st.session_state.get("show_new_kademe_form", False):
+        render_new_kademe_creator(store, key_prefix="legacy_new_k")
 
-                    with st.popover("✏️ Kalemi & Tarifeleri Düzenle / Sil"):
-                        with st.form(f"fees_edit_{f['id']}"):
-                            n_name = st.text_input("Kalem Adı", value=f["name"])
-                            n_amount = st.number_input(
-                                "Sabit Fiyat (Çoklu tarife yoksa geçerlidir)",
-                                min_value=0.0,
-                                step=50.0,
-                                format="%.2f",
-                                value=float(f["amount"]),
-                            )
-                            n_tariffs_txt = st.text_area(
-                                "Çoklu Tarifeler (İsteğe bağlı — her satıra `Ad: Fiyat`, tek fiyat için boş bırakın)",
-                                value=format_tariffs_text(f.get("tariffs") or []),
-                                height=100,
-                                placeholder="Öğrenci: 1450\nMezun: 2400\nTek Yön: 850",
-                            )
-                            cur_idx = next((i for i, c in enumerate(income_cats) if c["id"] == f["category_id"]), 0)
-                            n_cat = (
-                                st.selectbox(
-                                    "Gelir kategorisi",
-                                    income_cats,
-                                    index=cur_idx,
-                                    format_func=lambda c: f"{c['emoji']} {c['name']}",
-                                )
-                                if income_cats
-                                else None
-                            )
-                            upd = st.checkbox("Tek fiyatlıysa ödenmemiş sporcuların tutarını da güncelle", value=False)
-                            if st.form_submit_button("Değişiklikleri Kaydet", type="primary") and n_cat:
-                                new_tariffs = parse_tariffs_text(n_tariffs_txt)
-                                store.update_fee_item(
-                                    f["id"],
-                                    n_name,
-                                    n_amount,
-                                    n_cat["id"],
-                                    tariffs=new_tariffs,
-                                    kademe_id=f.get("kademe_id"),
-                                    update_unpaid=upd,
-                                )
-                                st.toast("✅ Kalem ve tarifeler güncellendi.")
-                                _rerun_fragment()
-                        if st.button("🗑️ Bu Kalemi Tamamen Sil", key=f"fees_delbtn_{f['id']}", use_container_width=True):
-                            store.delete_fee_item(f["id"])
-                            invalidate_cb()
-                            st.toast("🗑️ Kalem silindi.")
-                            _rerun_fragment()
+    if not kademeler:
+        st.info("Henüz kademe oluşturulmadı. **➕ Yeni Kademe Ekle** butonuyla yeni kademe ekleyebilirsiniz.")
+        return
 
-    # ------------------------------------------------ 3. Kademeler
+    k_map = {k["id"]: k for k in kademeler}
+    sel_kid = st.selectbox(
+        "İncelenecek Kademe",
+        list(k_map.keys()),
+        format_func=lambda kid: f"🏕️ {k_map[kid]['name']} ({len(k_map[kid]['member_ids'])} sporcu)",
+        key="selected_kademe_view",
+    )
+    render_single_kademe_matrix(store, k_map[sel_kid], categories, invalidate_cb)
+
+
+# =====================================================================
+# ANA ÜCRET & ÖDEME TAKİBİ SAYFASI (GERİYE DÖNÜK UYUMLU)
+# =====================================================================
+@_fragment
+def render_fees_page(store, categories, invalidate_cb, today_date, default_tab=None, transactions=None):
+    ok, err = store.ensure()
+    if not ok:
+        st.error("Ücret takibi tabloları Supabase'de henüz yok (ya da bağlantı kurulamadı).")
+        st.code(SUPABASE_SQL, language="sql")
+        st.caption(f"Teknik ayrıntı: {err}")
+        return
+
+    if default_tab == "kademeler":
+        tab_kademe, tab_pay, tab_fee, tab_mem = st.tabs(
+            ["🏕️ Kademeler", "✅ Ödeme Takibi", "🧾 Ücret Kalemleri", "👥 Sporcular"]
+        )
+    else:
+        tab_pay, tab_fee, tab_kademe, tab_mem = st.tabs(
+            ["✅ Ödeme Takibi", "🧾 Ücret Kalemleri", "🏕️ Kademeler", "👥 Sporcular"]
+        )
+
+    with tab_pay:
+        render_payment_tracking_panel(store, categories, invalidate_cb, today_date, key_prefix="fees_pay")
+
+    with tab_fee:
+        render_fee_items_panel(store, categories, invalidate_cb, key_prefix="fees_item")
+
     with tab_kademe:
         render_kademeler_section(store, categories, invalidate_cb, transactions=transactions)
 
-    # ------------------------------------------------ 4. Sporcu Havuzu
     with tab_mem:
-        members = store.members()
-        m_col1, m_col2 = st.columns([3, 1])
-        m_col1.markdown(f"#### 👥 Kayıtlı Sporcular ({len(members)})")
-        show_new_mem = st.session_state.get("show_new_mem_form", False)
-        if m_col2.button(
-            "✖️ Kapat" if show_new_mem else "➕ Sporcu Ekle",
-            key="toggle_new_mem_btn",
-            type="secondary" if show_new_mem else "primary",
-            use_container_width=True,
-        ):
-            st.session_state["show_new_mem_form"] = not show_new_mem
-            _rerun_fragment()
-
-        if st.session_state.get("show_new_mem_form", False):
-            with st.form("fees_new_members", clear_on_submit=True):
-                txt = st.text_area(
-                    "Her satıra bir isim yazın (toplu yapıştırabilirsiniz)",
-                    height=110,
-                    placeholder="Ahmet Yılmaz\nAyşe Demir",
-                )
-                if st.form_submit_button("✅ Sporcuları Kaydet", type="primary"):
-                    n = store.add_members(txt.splitlines())
-                    if n:
-                        st.session_state["show_new_mem_form"] = False
-                        st.toast(f"✅ {n} sporcu eklendi.")
-                        _rerun_fragment()
-                    else:
-                        st.info("Yeni isim bulunamadı (zaten kayıtlı olabilir).")
-
-        if members:
-            mem_search = st.text_input(
-                "🔍 Sporcu Ara",
-                placeholder="🔍 İsim yazarak filtrele...",
-                key="fees_mem_search",
-                label_visibility="collapsed",
-            ).strip().casefold()
-            shown_members = [
-                m for m in members
-                if not mem_search or mem_search in (m.get("name") or "").casefold()
-            ]
-            if not shown_members:
-                st.info("Aramanızla eşleşen sporcu bulunamadı.")
-            else:
-                st.dataframe(
-                    pd.DataFrame({"Sporcu Adı": [m["name"] for m in shown_members]}),
-                    hide_index=True,
-                    use_container_width=True,
-                )
-            with st.popover("🗑️ Sporcu Sil"):
-                mem_map = {m["id"]: m["name"] for m in members}
-                del_sel = st.multiselect("Silinecek sporcular", list(mem_map.keys()), format_func=lambda i: mem_map[i])
-                if st.button("Seçilen Sporcuları Sil", type="primary", disabled=not del_sel):
-                    tx_ch = store.delete_members(del_sel)
-                    if tx_ch:
-                        invalidate_cb()
-                    st.toast("🗑️ Seçilen sporcular silindi.")
-                    _rerun_fragment()
-        else:
-            st.info("Henüz sporcu yok. Sağ üstteki **➕ Sporcu Ekle** butonuna basarak ekleyebilirsiniz.")
+        render_members_pool_panel(store, invalidate_cb, key_prefix="fees_mem")

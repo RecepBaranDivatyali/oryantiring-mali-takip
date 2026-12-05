@@ -13,6 +13,7 @@ import altair as alt
 import streamlit as st
 
 from utils.fees import _fmt_tl
+from utils.hub_views import compute_stage_breakdown
 
 FORMA_CAT_SET = {
     "gri forma", "25. yıl forma", "kırmızı tişört", "yeni kırmızı tişört",
@@ -71,7 +72,7 @@ def render_general_stats_view(
 ):
     c_back, c_title = st.columns([1.2, 5.8])
     with c_back:
-        st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
+        st.markdown("<div class='desktop-only-spacer' style='height: 6px;'></div>", unsafe_allow_html=True)
         if st.button("⬅️ Ana Sayfa", key="back_home_genel_stats", use_container_width=True):
             nav_cb("🏠 Ana Sayfa")
     with c_title:
@@ -186,12 +187,13 @@ def render_general_stats_view(
                 tot_i = df_inc["Tutar"].sum()
                 df_inc["Pay"] = df_inc["Tutar"] / tot_i * 100
                 df_inc["Etiket"] = df_inc.apply(lambda r: f"{r['Tutar']:,.0f} TL (%{r['Pay']:.1f})", axis=1)
+                max_i = max(1.0, float(df_inc["Tutar"].max()))
                 bars = alt.Chart(df_inc).mark_bar(cornerRadiusEnd=6, color="#10B981").encode(
-                    x=alt.X("Tutar:Q", title="Tutar (TL)"),
-                    y=alt.Y("Kaynak:N", sort="-x", title=None),
+                    x=alt.X("Tutar:Q", title="Tutar (TL)", scale=alt.Scale(domain=[0, max_i * 1.58])),
+                    y=alt.Y("Kaynak:N", sort="-x", title=None, axis=alt.Axis(labelLimit=115)),
                     tooltip=["Kaynak", alt.Tooltip("Tutar:Q", format=",.2f"), alt.Tooltip("Pay:Q", format=".1f")],
                 )
-                txt = bars.mark_text(align="left", dx=5, color="#E2E8F0", fontSize=11, fontWeight="bold").encode(text="Etiket:N")
+                txt = bars.mark_text(align="left", dx=5, color="#E2E8F0", fontSize=10, fontWeight="bold").encode(text="Etiket:N")
                 st.altair_chart(_style_chart((bars + txt).properties(height=270)), use_container_width=True)
 
         with c_right:
@@ -201,12 +203,13 @@ def render_general_stats_view(
                 tot_e = df_exp["Tutar"].sum()
                 df_exp["Pay"] = df_exp["Tutar"] / tot_e * 100
                 df_exp["Etiket"] = df_exp.apply(lambda r: f"{r['Tutar']:,.0f} TL (%{r['Pay']:.1f})", axis=1)
+                max_e = max(1.0, float(df_exp["Tutar"].max()))
                 bars_e = alt.Chart(df_exp).mark_bar(cornerRadiusEnd=6, color="#EF4444").encode(
-                    x=alt.X("Tutar:Q", title="Tutar (TL)"),
-                    y=alt.Y("Kategori:N", sort="-x", title=None),
+                    x=alt.X("Tutar:Q", title="Tutar (TL)", scale=alt.Scale(domain=[0, max_e * 1.58])),
+                    y=alt.Y("Kategori:N", sort="-x", title=None, axis=alt.Axis(labelLimit=115)),
                     tooltip=["Kategori", alt.Tooltip("Tutar:Q", format=",.2f"), alt.Tooltip("Pay:Q", format=".1f")],
                 )
-                txt_e = bars_e.mark_text(align="left", dx=5, color="#E2E8F0", fontSize=11, fontWeight="bold").encode(text="Etiket:N")
+                txt_e = bars_e.mark_text(align="left", dx=5, color="#E2E8F0", fontSize=10, fontWeight="bold").encode(text="Etiket:N")
                 st.altair_chart(_style_chart((bars_e + txt_e).properties(height=270)), use_container_width=True)
 
         st.markdown("#### 📅 Aylık Gelir & Gider Trendi")
@@ -237,7 +240,7 @@ def render_general_stats_view(
                     x=alt.X("Ay:N", sort=alt.SortField("Sıra"), title=None, axis=alt.Axis(labelAngle=0)),
                     xOffset="Tür:N",
                     y=alt.Y("Tutar:Q", title="Tutar (TL)"),
-                    color=alt.Color("Tür:N", scale=alt.Scale(domain=["Gelir", "Gider"], range=["#10B981", "#EF4444"])),
+                    color=alt.Color("Tür:N", scale=alt.Scale(domain=["Gelir", "Gider"], range=["#10B981", "#EF4444"]), legend=alt.Legend(orient="bottom", title=None)),
                     tooltip=["Ay", "Tür", alt.Tooltip("Tutar:Q", format=",.2f")],
                 )
                 .properties(height=280)
@@ -251,54 +254,18 @@ def render_general_stats_view(
 
         k_rows = []
         for k in kademeler:
-            k_name = k["name"]
-            k_low = _tr_low(k_name)
-            n_ath = len(k["member_ids"])
-            linked = [f for f in fee_items if f.get("kademe_id") == k["id"]]
-            exp_inc = col_inc = 0.0
-            otel_inc = 0.0
-            for f in linked:
-                for a in fee_store.assignments(f["id"]):
-                    amt = float(a.get("amount") or 0.0)
-                    exp_inc += amt
-                    if a.get("status") == "Ödendi":
-                        col_inc += amt
-                    if "otel" in _tr_low(f["name"]):
-                        otel_inc += amt
-
-            # Estimate or compute actual stage expense
-            km = k.get("meta") or {}
-            if km.get("bus_budget") or km.get("hotel_match_income"):
-                stage_exp = (otel_inc if km.get("hotel_match_income") else float(km.get("hotel_budget") or 0.0)) + float(km.get("bus_budget") or 0.0)
-                exp_mode = "Planlanan Bütçe"
-            else:
-                # Match actual expenses for Tokat (etc.)
-                stage_exp = 0.0
-                for t in txs:
-                    if t.get("type") != "Gider" or not _is_kademe_tx(t):
-                        continue
-                    d_low = _tr_low(t.get("description"))
-                    # Match stage keyword (e.g., "tokat" or dates in Nov for Tokat)
-                    if "tokat" in k_low:
-                        if "aydın" in d_low or "aydin" in d_low:
-                            continue
-                        stage_exp += float(t["amount"])
-                    elif any(tok in d_low for tok in k_low.replace("(", " ").replace(")", " ").split() if len(tok) > 3 and tok != "kademe"):
-                        stage_exp += float(t["amount"])
-                exp_mode = "Gerçekleşen"
-
-            net = exp_inc - stage_exp
-            per_ath_support = abs(min(0.0, net)) / n_ath if n_ath > 0 else 0.0
-            col_pct = (col_inc / exp_inc * 100.0) if exp_inc > 0 else 0.0
+            sb = compute_stage_breakdown(k, kademeler, fee_items, fee_store, txs, debts)
+            n_ath = sb["member_count"]
+            per_ath_support = abs(min(0.0, sb["estimated_net"])) / n_ath if n_ath > 0 else 0.0
             k_rows.append({
-                "Kademe": k_name,
+                "Kademe": sb["name"],
                 "Sporcu": n_ath,
-                "Beklenen Gelir": exp_inc,
-                "Toplanan": col_inc,
-                "Tahsilat %": col_pct,
-                "Toplam Gider": stage_exp,
-                "Gider Türü": exp_mode,
-                "Net Bilanço": net,
+                "Beklenen Gelir": sb["expected_income"],
+                "Toplanan": sb["collected_income"],
+                "Tahsilat %": sb["pct"],
+                "Toplam Gider": sb["total_expense"],
+                "Gider Türü": sb["exp_mode"],
+                "Net Bilanço": sb["estimated_net"],
                 "Sporcu Başı Destek": per_ath_support,
             })
 
@@ -330,7 +297,7 @@ def render_general_stats_view(
                     x=alt.X("Kademe:N", title=None, axis=alt.Axis(labelAngle=0)),
                     xOffset="Kalem:N",
                     y=alt.Y("Tutar:Q", title="Tutar (TL)"),
-                    color=alt.Color("Kalem:N", scale=alt.Scale(domain=["Beklenen Gelir", "Toplam Gider"], range=["#10B981", "#EF4444"])),
+                    color=alt.Color("Kalem:N", scale=alt.Scale(domain=["Beklenen Gelir", "Toplam Gider"], range=["#10B981", "#EF4444"]), legend=alt.Legend(orient="bottom", title=None)),
                     tooltip=["Kademe", "Kalem", alt.Tooltip("Tutar:Q", format=",.0f")],
                 )
                 .properties(height=270)

@@ -467,7 +467,7 @@ def render_member_ledger(debts: List[Dict[str, Any]]) -> None:
                 <div class="ledger-card" style="border-left: 5px solid {left_border};">
                     <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap;">
                         <div>
-                            <div style="font-weight: 700; font-size: 1.0rem; display: flex; align-items: center; gap: 8px;">
+                            <div style="font-weight: 700; font-size: 1.0rem; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px;">
                                 <span>🏃 {m['name']}</span>
                                 {vade_summary_html}
                             </div>
@@ -510,7 +510,7 @@ def render_member_ledger(debts: List[Dict[str, Any]]) -> None:
                 <div style="font-size: 1.05rem; font-weight: 800; margin-bottom: 8px;">
                     👤 {selected_member['name']} — Cari Hesap Özeti
                 </div>
-                <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 8px; text-align: center;">
                     <div style="background: rgba(16,185,129,0.1); padding: 8px; border-radius: 10px;">
                         <div style="font-size: 0.72rem; color: #64748B; font-weight: 600;">Bekleyen Alınacak</div>
                         <div style="font-size: 0.92rem; font-weight: 800; color: #10B981;">+{selected_member['pending_receivable']:,.2f} TL</div>
@@ -524,7 +524,7 @@ def render_member_ledger(debts: List[Dict[str, Any]]) -> None:
                         <div style="font-size: 0.92rem; font-weight: 800; color: {net_c};">{net_s}{net_v:,.2f} TL</div>
                     </div>
                 </div>
-                <div style="font-size: 0.75rem; color: #64748B; margin-top: 10px; display: flex; justify-content: space-between;">
+                <div style="font-size: 0.75rem; color: #64748B; margin-top: 10px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px;">
                     <span>⏳ Bekleyen Kalem: <b>{selected_member['pending_count']}</b></span>
                     <span>✅ Tamamlanmış / Ödenmiş: <b>{selected_member['paid_count']}</b></span>
                     <span>📊 Toplam İşlem: <b>{selected_member['total_records']}</b></span>
@@ -556,7 +556,7 @@ def render_member_ledger(debts: List[Dict[str, Any]]) -> None:
 
                         st.markdown(f"""
                         <div style="border: 1px solid #E2E8F0; border-left: 4px solid {amt_color}; border-radius: 10px; padding: 10px 14px; margin-bottom: 8px;">
-                            <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                                 <span style="font-weight: 700; font-size: 0.85rem;">{cat_emoji} {cat_name} <code style="font-size:0.72rem;">#{r.get('id')}</code></span>
                                 <span style="color: {amt_color}; font-weight: 800; font-size: 0.92rem;">{sign}{float(r.get('amount', 0)):,.2f} TL</span>
                             </div>
@@ -580,7 +580,7 @@ def render_member_ledger(debts: List[Dict[str, Any]]) -> None:
 
                         st.markdown(f"""
                         <div style="border: 1px solid #E2E8F0; border-left: 4px solid #94A3B8; border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; opacity: 0.85;">
-                            <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                                 <span style="font-weight: 600; font-size: 0.84rem;">✅ {cat_emoji} {cat_name} <code style="font-size:0.72rem;">#{r.get('id')}</code></span>
                                 <span style="color: #64748B; font-weight: 700; font-size: 0.88rem;">{float(r.get('amount', 0)):,.2f} TL</span>
                             </div>

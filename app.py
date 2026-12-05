@@ -22,6 +22,10 @@ from utils.hub_views import (
     render_odtu_open_hub_view,
     render_takim_giderleri_hub_view,
     render_aidatlar_hub_view,
+    match_stage_id_for_text,
+    stage_icon_for_index,
+    _is_forma_cat,
+    _tr_low,
 )
 from utils.stats_view import render_general_stats_view
 
@@ -1047,12 +1051,23 @@ def get_category_badge_html(emoji, name, color):
 def render_tx_row_html(tx, sign, amt_color, extra_style=""):
     import html as _html
     badge = get_category_badge_html(tx.get('emoji'), tx.get('category_name'), tx.get('color'))
-    raw_desc = tx.get('description') or tx.get('category_name') or ''
+    raw_desc = (tx.get('description') or tx.get('category_name') or '').split(' · EFT')[0].strip()
     desc = _html.escape(str(raw_desc))
     amount_str = f"{sign} {float(tx.get('amount') or 0.0):,.2f} TL"
     time_suffix = f" ({_html.escape(str(tx['time_range']))})" if tx.get('time_range') else ""
     date_str = f"{_html.escape(str(tx.get('date') or ''))}{time_suffix}"
-    return f'<div class="tx-feed-item" style="{extra_style}"><div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; min-width: 0;"><div style="display: flex; align-items: center; gap: 8px; min-width: 0;">{badge}<div style="font-weight: 500; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="{desc}">{desc}</div></div><div style="text-align: right; flex-shrink: 0;"><div style="color: {amt_color}; font-weight: 700; font-size: 0.92rem;">{amount_str}</div><div style="font-size: 0.7rem; color: #94A3B8; margin-top: 2px;">{date_str}</div></div></div></div>'
+    return (
+        f'<div class="tx-feed-item" style="{extra_style}">'
+        f'<div class="tx-row-top">'
+        f'<div class="tx-row-left">{badge}</div>'
+        f'<div class="tx-row-amt" style="color: {amt_color};">{amount_str}</div>'
+        f'</div>'
+        f'<div class="tx-row-bottom">'
+        f'<div class="tx-row-desc" title="{desc}">{desc}</div>'
+        f'<div class="tx-row-date">{date_str}</div>'
+        f'</div>'
+        f'</div>'
+    )
 
 def get_debt_badge_html(due_date_str):
     if not due_date_str:
@@ -1207,6 +1222,81 @@ def inject_custom_css():
         border-color: rgba(148, 163, 184, 0.45);
         transform: translateY(-1px);
     }
+    .tx-row-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        min-width: 0;
+    }
+    .tx-row-left {
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+    .tx-row-amt {
+        font-weight: 700;
+        font-size: 0.92rem;
+        white-space: nowrap;
+        flex-shrink: 0;
+        text-align: right;
+    }
+    .tx-row-bottom {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 8px;
+        margin-top: 6px;
+        flex-wrap: wrap;
+        min-width: 0;
+    }
+    .tx-row-desc {
+        font-weight: 500;
+        font-size: 0.83rem;
+        line-height: 1.35;
+        color: #E2E8F0;
+        overflow-wrap: break-word;
+        word-break: break-word;
+        flex: 1 1 160px;
+        min-width: 0;
+    }
+    .tx-row-date {
+        font-size: 0.70rem;
+        color: #94A3B8;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    /* Prevent Streamlit metric, button & expander labels from clipping with "..." on any screen */
+    div[data-testid="stMetric"] {
+        background: rgba(30, 41, 59, 0.48);
+        border: 1px solid rgba(148, 163, 184, 0.16);
+        border-radius: 12px;
+        padding: 10px 12px !important;
+    }
+    div[data-testid="stMetricLabel"],
+    div[data-testid="stMetricLabel"] p,
+    div[data-testid="stMetricValue"],
+    div[data-testid="stMetricValue"] > div,
+    div[data-testid="stMetricDelta"],
+    div[data-testid="stMetricDelta"] > div {
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        overflow-wrap: break-word !important;
+        word-break: break-word !important;
+        line-height: 1.25 !important;
+    }
+    div[data-testid="stButton"] > button,
+    div[data-testid="stDownloadButton"] > button,
+    div[data-testid="stPopover"] > button {
+        white-space: normal !important;
+        overflow-wrap: break-word !important;
+        word-break: break-word !important;
+        height: auto !important;
+        min-height: 38px !important;
+        line-height: 1.25 !important;
+    }
     
     /* Balance Header Grid layout */
     .balance-header-grid {
@@ -1252,7 +1342,7 @@ def inject_custom_css():
     }
     .hero-projected-pill {
         display: inline-block;
-        margin-top: 8px;
+        margin-top: 6px;
         padding: 5px 14px;
         border-radius: 999px;
         font-size: 0.78rem;
@@ -1260,11 +1350,47 @@ def inject_custom_css():
         background: rgba(16, 185, 129, 0.10);
         color: #6EE7B7;
         border: 1px solid rgba(16, 185, 129, 0.28);
+        max-width: 100%;
+        white-space: normal;
+        line-height: 1.35;
+        text-align: center;
+    }
+    .hero-usd-pill {
+        display: inline-block;
+        padding: 5px 13px;
+        border-radius: 999px;
+        font-size: 0.76rem;
+        font-weight: 700;
+        background: rgba(245, 158, 11, 0.12);
+        color: #FCD34D;
+        border: 1px solid rgba(245, 158, 11, 0.32);
+        max-width: 100%;
+        white-space: normal;
+        line-height: 1.35;
+        text-align: center;
+    }
+    .hero-sync-pill {
+        display: inline-block;
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 0.74rem;
+        background: rgba(59, 130, 246, 0.10);
+        color: #93C5FD;
+        border: 1px solid rgba(59, 130, 246, 0.28);
+        max-width: 100%;
+        white-space: normal;
+        line-height: 1.35;
+        text-align: center;
     }
     @media (max-width: 768px) {
-        .balance-main { font-size: 1.95rem !important; }
-        .balance-badge { font-size: 0.95rem !important; padding: 4px 9px !important; }
-        .hero-topo-card { padding: 18px 14px 16px 14px; }
+        .balance-main { font-size: clamp(1.65rem, 6.8vw, 2.05rem) !important; }
+        .balance-badge { font-size: 0.84rem !important; padding: 4px 9px !important; }
+        .hero-topo-card { padding: 18px 12px 15px 12px; }
+        .hero-projected-pill, .hero-usd-pill, .hero-sync-pill {
+            font-size: 0.72rem !important;
+            padding: 5px 11px !important;
+            border-radius: 14px !important;
+        }
     }
     .balance-main {
         font-size: 2.6rem;
@@ -1419,15 +1545,20 @@ def inject_custom_css():
         cursor: pointer !important;
         user-select: none !important;
         list-style: none !important;
+        align-items: flex-start !important;
     }
     div[data-testid="stExpander"] > details > summary::-webkit-details-marker {
         display: none !important;
     }
-    /* Expander header text */
+    /* Expander header text — wrap cleanly instead of clipping on mobile */
     div[data-testid="stExpander"] > details > summary p,
     div[data-testid="stExpander"] > details > summary span {
-        font-size: 0.88rem !important;
+        font-size: 0.86rem !important;
         font-weight: 600 !important;
+        white-space: normal !important;
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+        line-height: 1.38 !important;
     }
     /* Expander toggle icon (chevron) */
     div[data-testid="stExpanderToggleIcon"] {
@@ -1662,15 +1793,60 @@ def inject_custom_css():
             font-size: 0.88rem !important;
         }
         
-        /* Compact tab menu on mobile */
+        /* Hide desktop-only vertical alignment spacers on mobile */
+        .desktop-only-spacer {
+            display: none !important;
+        }
+
+        /* Smooth horizontal scrollable tab bar on mobile (zero clipped tab labels!) */
+        div[data-testid="stTabs"] [role="tablist"] {
+            overflow-x: auto !important;
+            flex-wrap: nowrap !important;
+            -webkit-overflow-scrolling: touch !important;
+            scrollbar-width: none !important;
+            gap: 4px !important;
+            padding-bottom: 4px !important;
+        }
+        div[data-testid="stTabs"] [role="tablist"]::-webkit-scrollbar {
+            display: none !important;
+        }
         button[data-baseweb="tab"] {
-            padding: 6px 10px !important;
+            flex: 0 0 auto !important;
+            white-space: nowrap !important;
+            padding: 7px 11px !important;
             font-size: 0.78rem !important;
+        }
+
+        /* Crisp mobile sizing for st.metric widgets */
+        div[data-testid="stMetricValue"] {
+            font-size: 1.18rem !important;
+        }
+        div[data-testid="stMetricLabel"] p {
+            font-size: 0.74rem !important;
+        }
+        div[data-testid="stMetricDelta"] {
+            font-size: 0.72rem !important;
+        }
+
+        /* Allow expander action rows to wrap gracefully on narrow phones */
+        div[data-testid="stExpander"] div[data-testid="stHorizontalBlock"] {
+            flex-wrap: wrap !important;
+            gap: 6px !important;
+        }
+        div[data-testid="stExpander"] div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
+            flex: 1 1 110px !important;
+            min-width: 110px !important;
         }
         
         /* Compact list items padding */
         .tx-feed-item {
-            padding: 8px 10px !important;
+            padding: 9px 10px !important;
+        }
+        .tx-row-amt {
+            font-size: 0.86rem !important;
+        }
+        .tx-row-desc {
+            font-size: 0.80rem !important;
         }
         
         /* Balance Header grid on mobile */
@@ -1814,12 +1990,19 @@ def inject_custom_css():
             box-sizing: border-box !important;
         }
 
+        .category-badge {
+            white-space: normal !important;
+            max-width: 100% !important;
+            line-height: 1.25 !important;
+            font-size: 0.74rem !important;
+            padding: 3px 8px !important;
+        }
         .category-badge > span:last-child {
-            max-width: 90px !important;
-            overflow: hidden !important;
-            text-overflow: ellipsis !important;
-            white-space: nowrap !important;
-            display: inline-block !important;
+            white-space: normal !important;
+            overflow: visible !important;
+            text-overflow: clip !important;
+            overflow-wrap: break-word !important;
+            display: inline !important;
         }
 
         /* Category Management layout on mobile: stack Yeni Kategori Oluştur on top of Mevcut Kategoriler */
@@ -1853,37 +2036,38 @@ def inject_custom_css():
             min-width: 0 !important;
         }
 
-        /* Debt summary row layout on mobile: keep side-by-side */
+        /* Debt summary row layout on mobile: clean readable wrap */
         div[data-testid="stHorizontalBlock"]:has(.debt-summary-marker) {
             flex-direction: row !important;
-            flex-wrap: nowrap !important;
+            flex-wrap: wrap !important;
             align-items: stretch !important;
             gap: 8px !important;
             width: 100% !important;
         }
         div[data-testid="stHorizontalBlock"]:has(.debt-summary-marker) > div[data-testid="stColumn"] {
-            width: 50% !important;
-            min-width: 0 !important;
-            flex-grow: 1 !important;
-            flex-shrink: 0 !important;
+            width: calc(50% - 4px) !important;
+            min-width: 155px !important;
+            flex: 1 1 155px !important;
         }
         div[data-testid="stHorizontalBlock"]:has(.debt-summary-marker) .metric-card {
-            padding: 8px 10px !important;
-            min-height: 90px !important;
+            padding: 10px 10px !important;
+            min-height: 92px !important;
             margin-bottom: 0 !important;
         }
         div[data-testid="stHorizontalBlock"]:has(.debt-summary-marker) .metric-value {
-            font-size: 1.05rem !important;
+            font-size: 1.04rem !important;
         }
         div[data-testid="stHorizontalBlock"]:has(.debt-summary-marker) .metric-title {
-            font-size: 0.62rem !important;
-            letter-spacing: 0px !important;
+            font-size: 0.65rem !important;
+            letter-spacing: 0.2px !important;
         }
         div[data-testid="stHorizontalBlock"]:has(.debt-summary-marker) .metric-sub {
             display: block !important;
-            font-size: 0.58rem !important;
-            line-height: 1.1 !important;
-            margin-top: 4px !important;
+            font-size: 0.68rem !important;
+            line-height: 1.3 !important;
+            margin-top: 5px !important;
+            white-space: normal !important;
+            overflow-wrap: break-word !important;
         }
     }
     </style>
@@ -2389,8 +2573,7 @@ if menu_selection == "🏠 Ana Sayfa":
     )
     _single_sync_dt = _sync_stmt_str or _sync_upd_str
     _sync_dash_html = (
-        f"<span style='display:inline-block; padding:4px 12px; border-radius:999px; font-size:0.74rem; "
-        f"background:rgba(59,130,246,0.10); color:#93C5FD; border:1px solid rgba(59,130,246,0.28);'>"
+        f"<span class='hero-sync-pill'>"
         f"🕒 Son Güncelleme: <b>{_single_sync_dt}</b></span>"
         if _single_sync_dt
         else ""
@@ -2403,8 +2586,7 @@ if menu_selection == "🏠 Ana Sayfa":
         _usd_rate = _get_live_usd_try()
         _usd_try_str = f" <span style='opacity:0.85;'>(≈ {_usd_reserve * _usd_rate:,.0f} TL)</span>" if _usd_rate else ""
         _usd_pill_html = (
-            "<span style='display:inline-block; padding:5px 13px; border-radius:999px; font-size:0.76rem; font-weight:700; "
-            "background:rgba(245,158,11,0.12); color:#FCD34D; border:1px solid rgba(245,158,11,0.32);'>"
+            "<span class='hero-usd-pill'>"
             f"💵 Döviz Rezervi: <b>${_usd_reserve:,.0f}</b>{_usd_try_str}</span>"
         )
     _topo_svg = (
@@ -2522,6 +2704,7 @@ elif menu_selection == "🏕️ Kademeler":
         invalidate_cb=invalidate_cache,
         today_date=today_date,
         nav_cb=_nav_to,
+        debts=get_debts(),
     )
 
 
@@ -2605,7 +2788,7 @@ elif menu_selection == "🤝 Borç & Alacak":
 
     hdr_b, hdr_c1, hdr_c2 = st.columns([1.2, 3.3, 1.5])
     with hdr_b:
-        st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
+        st.markdown("<div class='desktop-only-spacer' style='height: 6px;'></div>", unsafe_allow_html=True)
         if st.button("⬅️ Ana Sayfa", key="back_home_borc", use_container_width=True):
             _nav_to("🏠 Ana Sayfa")
     hdr_c1.markdown("<h1 style='margin:0; padding:0; font-size:1.75rem;'>🤝 Borç & Alacak</h1>", unsafe_allow_html=True)
@@ -2810,27 +2993,78 @@ elif menu_selection == "🤝 Borç & Alacak":
             if total_pending_cnt == 0:
                 st.success("Bekleyen borcunuz bulunmuyor! Her şey dengede.")
             else:
-                pf_c1, pf_c2 = st.columns([2, 2])
-                debt_src_filter = pf_c1.radio(
+                kademeler_for_flt = []
+                try:
+                    if _fee_store_global.ensure()[0]:
+                        kademeler_for_flt = _fee_store_global.kademeler()
+                except Exception:
+                    kademeler_for_flt = []
+                k_name_by_id = {k["id"]: f"{stage_icon_for_index(idx)} {k['name']}" for idx, k in enumerate(kademeler_for_flt)}
+
+                group_opts = ["Tümü"] + [k_name_by_id[k["id"]] for k in kademeler_for_flt] + [
+                    "🎓 Dönem Aidatları",
+                    "👕 Formalar",
+                    "🤝 Diğer Manuel Borçlar",
+                ]
+
+                pf_c1, pf_c2, pf_c3 = st.columns([1.7, 1.6, 1.7])
+                debt_group_filter = pf_c1.selectbox(
+                    "Kademe / Grup",
+                    group_opts,
+                    key="pending_debt_group_filter",
+                    label_visibility="collapsed",
+                )
+                debt_src_filter = pf_c2.radio(
                     "Kaynak",
-                    ["Tümü", "🤝 Manuel Borçlar", "💳 Ücret / Kademe Atamaları"],
+                    ["Tümü", "🤝 Manuel", "💳 Ücret / Kademe"],
                     horizontal=True,
                     key="pending_debt_src_filter",
                     label_visibility="collapsed",
                 )
-                debt_search = pf_c2.text_input(
+                debt_search = pf_c3.text_input(
                     "Ara",
                     placeholder="🔍 Sporcu veya kalem ara...",
                     key="pending_debt_search",
                     label_visibility="collapsed",
                 ).strip().casefold()
 
-                show_manual = debt_src_filter in ("Tümü", "🤝 Manuel Borçlar")
-                show_fees = debt_src_filter in ("Tümü", "💳 Ücret / Kademe Atamaları")
+                show_manual = debt_src_filter in ("Tümü", "🤝 Manuel")
+                show_fees = debt_src_filter in ("Tümü", "💳 Ücret / Kademe")
+
+                def _manual_matches_group(d):
+                    if debt_group_filter == "Tümü":
+                        return True
+                    blob = f"{d.get('name') or ''} {d.get('category_name') or ''}"
+                    matched_kid = match_stage_id_for_text(blob, kademeler_for_flt)
+                    if matched_kid and k_name_by_id.get(matched_kid) == debt_group_filter:
+                        return True
+                    if debt_group_filter == "👕 Formalar":
+                        return _is_forma_cat(d.get("category_name"))
+                    if debt_group_filter == "🎓 Dönem Aidatları":
+                        return "aidat" in _tr_low(blob)
+                    if debt_group_filter == "🤝 Diğer Manuel Borçlar":
+                        return matched_kid is None and not _is_forma_cat(d.get("category_name")) and "aidat" not in _tr_low(blob)
+                    return False
+
+                def _fee_matches_group(fd):
+                    if debt_group_filter == "Tümü":
+                        return True
+                    fi = fd.get("fee_item") or {}
+                    fkid = fi.get("kademe_id")
+                    if fkid and k_name_by_id.get(fkid) == debt_group_filter:
+                        return True
+                    fn_low = _tr_low(fd.get("fee_name") or fi.get("name") or "")
+                    if debt_group_filter == "🎓 Dönem Aidatları":
+                        return "aidat" in fn_low
+                    if debt_group_filter == "👕 Formalar":
+                        return _is_forma_cat(fd.get("fee_name") or fi.get("name"))
+                    return False
 
                 shown_manual = [
                     d for d in pending_debts
-                    if show_manual and (
+                    if show_manual
+                    and _manual_matches_group(d)
+                    and (
                         not debt_search
                         or debt_search in (d.get("name") or "").casefold()
                         or debt_search in (d.get("category_name") or "").casefold()
@@ -2838,13 +3072,23 @@ elif menu_selection == "🤝 Borç & Alacak":
                 ]
                 shown_fees = [
                     d for d in pending_fee_debts
-                    if show_fees and (
+                    if show_fees
+                    and _fee_matches_group(d)
+                    and (
                         not debt_search
                         or debt_search in (d.get("name") or "").casefold()
                         or debt_search in (d.get("category_name") or "").casefold()
                         or debt_search in (d.get("fee_name") or "").casefold()
                     )
                 ]
+
+                if debt_group_filter != "Tümü" or debt_search:
+                    flt_rec = sum(float(d["amount"]) for d in shown_manual if d["type"] == "Alınacak") + sum(float(d["amount"]) for d in shown_fees)
+                    flt_pay = sum(float(d["amount"]) for d in shown_manual if d["type"] == "Verilecek")
+                    st.caption(
+                        f"🔎 **{debt_group_filter}** — {len(shown_manual) + len(shown_fees)} kayıt · "
+                        f"Alınacak: **+{flt_rec:,.2f} TL** · Verilecek: **−{flt_pay:,.2f} TL**"
+                    )
 
                 if not shown_manual and not shown_fees:
                     st.info("Filtreye uyan bekleyen kayıt bulunamadı.")
@@ -2928,8 +3172,16 @@ elif menu_selection == "🤝 Borç & Alacak":
                                     st.toast(f"✅ {fd['name']} ({fd['fee_name']}) ödendi işaretlendi!")
                                     st.rerun()
                             with fc2:
-                                if st.button("🏕️ Ödeme Takibine Git", key=f"goto_fee_asg_{fd['assignment_id']}", use_container_width=True):
-                                    st.session_state["_nav_target"] = "🏕️ Kademe & Ödemeler"
+                                _fd_kid = (fd.get("fee_item") or {}).get("kademe_id")
+                                _fd_is_aidat = "aidat" in _tr_low(fd.get("fee_name"))
+                                _btn_lbl = "🎓 Aidatlara Git" if _fd_is_aidat else "🏕️ Kademeye Git"
+                                if st.button(_btn_lbl, key=f"goto_fee_asg_{fd['assignment_id']}", use_container_width=True):
+                                    if _fd_is_aidat:
+                                        st.session_state["_nav_target"] = "🎓 Aidatlar"
+                                    else:
+                                        if _fd_kid:
+                                            st.session_state["active_kademe_id"] = _fd_kid
+                                        st.session_state["_nav_target"] = "🏕️ Kademeler"
                                     st.rerun()
 
         with tab_paid:
@@ -2985,7 +3237,7 @@ elif menu_selection == "🤝 Borç & Alacak":
 elif menu_selection == "📑 İşlemler & Ayarlar":
     _ia_c1, _ia_c2 = st.columns([1.2, 5.8])
     with _ia_c1:
-        st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
+        st.markdown("<div class='desktop-only-spacer' style='height: 6px;'></div>", unsafe_allow_html=True)
         if st.button("⬅️ Ana Sayfa", key="back_home_islemler_ayarlar", use_container_width=True):
             _nav_to("🏠 Ana Sayfa")
     with _ia_c2:
