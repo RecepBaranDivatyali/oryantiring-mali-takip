@@ -573,7 +573,7 @@ def render_member_ledger(debts: List[Dict[str, Any]]) -> None:
                 else:
                     for r in paid_recs:
                         is_rec = r.get("type") == "Alınacak"
-                        type_tag = "Alınacak (Tahsil Edildi)" if is_rec else "Verilecek (Ödendi)"
+                        type_tag = "🟢 Alındı (Tahsil Edildi)" if is_rec else "🔴 Ödendi (Verildi)"
                         cat_emoji = r.get("category_emoji") or "🏷️"
                         cat_name = r.get("category_name") or "Kategorisiz"
                         due_str = r.get("due_date") or "Belirsiz"

@@ -2985,7 +2985,7 @@ elif menu_selection == "🤝 Borç & Alacak":
         total_paid_cnt = len(paid_debts) + len(paid_fee_debts)
         tab_pending, tab_paid, tab_ledger = st.tabs([
             f"⏳ Bekleyenler ({total_pending_cnt})",
-            f"✅ Ödenenler ({total_paid_cnt})",
+            f"✅ Tamamlananlar ({total_paid_cnt})",
             "👤 Kişi Bazlı Özet",
         ])
 
@@ -3189,9 +3189,9 @@ elif menu_selection == "🤝 Borç & Alacak":
                 st.info("Ödenmiş borç geçmişi bulunmuyor.")
             else:
                 if paid_debts:
-                    st.markdown(f"##### 🤝 Ödenen Manuel Borçlar ({len(paid_debts)})")
+                    st.markdown(f"##### 🤝 Tamamlanan Manuel Kayıtlar ({len(paid_debts)})")
                     for d in paid_debts:
-                        type_lbl = "Verilecek" if d['type'] == 'Verilecek' else "Alınacak"
+                        type_lbl = "Ödendi" if d['type'] == 'Verilecek' else "Alındı"
                         cat_prefix = f"_{d['category_emoji']} {d['category_name']}_ · " if d['category_name'] else ""
                         with st.expander(f"✅ {cat_prefix}{d['name']}  —  {d['amount']:,.2f} TL  ({type_lbl})", expanded=False):
                             st.markdown(f'<div id="debt-id-{d["id"]}"></div>', unsafe_allow_html=True)
